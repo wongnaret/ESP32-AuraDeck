@@ -212,7 +212,7 @@ def handle_mqtt_command(topic: str, payload_str: str):
 
         elif topic == "auradeck/antigravity/inbound":
             try:
-                raw_payload = json.loads(payload)
+                raw_payload = json.loads(payload_str)
                 normalized = ingest_antigravity_payload(raw_payload)
                 mqtt_service.publish("auradeck/antigravity", normalized)
                 mappings = load_device_mappings()
@@ -317,6 +317,8 @@ def on_startup():
         trigger_gcp_billing_polling(force=True)
         trigger_analytics_polling(force=True)
         trigger_antigravity_polling(force=True)
+        for p in list_all_profiles():
+            publish_display_rotation_config(p["id"], get_profile_screen_rotation(p["id"]))
     except Exception as e:
         logger.error(f"Error running initial data poll on startup: {e}")
 
@@ -408,17 +410,8 @@ def trigger_stocks_polling(target_profile_id: Optional[str] = None, force: bool 
     try:
         profiles = list_all_profiles()
         mappings = load_device_mappings()
-        
-        # Check if default/global stocks need update
-        global_last_poll = LAST_POLL_TIMESTAMPS.get("default", {}).get("stocks", 0.0)
-        default_interval_secs = get_profile_polling_intervals("default").get("stocks_mins", 5) * 60
-        if force or (now - global_last_poll >= default_interval_secs):
-            LAST_POLL_TIMESTAMPS.setdefault("default", {})["stocks"] = now
-            default_prices = run_async_safe(get_multi_asset_prices())
-            mqtt_service.publish("auradeck/stocks", default_prices)
-        else:
-            default_prices = None
-        
+        default_prices = None
+
         for p in profiles:
             pid = p["id"]
             if target_profile_id and pid != target_profile_id:
@@ -432,21 +425,16 @@ def trigger_stocks_polling(target_profile_id: Optional[str] = None, force: bool 
                 LAST_POLL_TIMESTAMPS.setdefault(pid, {})["stocks"] = now
                 prof_settings = load_profile_settings(pid)
                 watchlist_items = prof_settings.get("stock_watchlist")
-                
+
                 if watchlist_items:
-                    p_prices = run_async_safe(get_multi_asset_prices(watchlist_items=watchlist_items))
-                    mqtt_service.publish(f"auradeck/profile/{pid}/stocks", p_prices)
-                    
-                    # Mirror to paired devices for this profile
-                    for mac, m_data in mappings.items():
-                        if m_data.get("profile_id") == pid:
-                            mqtt_service.publish(f"auradeck/device/{mac}/stocks", p_prices)
+                    prices = run_async_safe(get_multi_asset_prices(watchlist_items=watchlist_items))
                 else:
                     if default_prices is None:
                         default_prices = run_async_safe(get_multi_asset_prices())
-                    for mac, m_data in mappings.items():
-                        if m_data.get("profile_id") == pid:
-                            mqtt_service.publish(f"auradeck/device/{mac}/stocks", default_prices)
+                    prices = default_prices
+
+                mqtt_service.publish(f"auradeck/profile/{pid}/stocks", prices)
+                _publish_profile_service_payload("stocks", pid, prices, mappings)
                 logger.info(f"📈 [Stocks] Polled profile '{pid}' (interval: {intervals.get('stocks_mins')}m)")
     except Exception as e:
         logger.error(f"Error in background Stocks poller: {e}", exc_info=True)
@@ -469,13 +457,8 @@ def trigger_analytics_polling(target_profile_id: Optional[str] = None, force: bo
 
             if force or (now - last_poll >= interval_secs):
                 LAST_POLL_TIMESTAMPS.setdefault(pid, {})["analytics"] = now
-                data = asyncio.run(get_combined_analytics(pid))
-                for mac, m_data in mappings.items():
-                    if m_data.get("profile_id") == pid:
-                        mqtt_service.publish(f"auradeck/device/{mac}/analytics", data)
-                
-                if pid == "default":
-                    mqtt_service.publish("auradeck/analytics", data)
+                data = run_async_safe(get_combined_analytics(pid))
+                _publish_profile_service_payload("analytics", pid, data, mappings)
                 logger.info(f"📊 [Analytics] Polled profile '{pid}' (interval: {intervals.get('analytics_mins')}m)")
     except Exception as e:
         logger.error(f"Error in background Analytics poller: {e}")
@@ -531,13 +514,8 @@ def trigger_gcp_billing_polling(target_profile_id: Optional[str] = None, force: 
 
             if force or (now - last_poll >= interval_secs):
                 LAST_POLL_TIMESTAMPS.setdefault(pid, {})["gcp_billing"] = now
-                data = asyncio.run(get_gcp_multi_project_billing(pid))
-                for mac, m_data in mappings.items():
-                    if m_data.get("profile_id") == pid:
-                        mqtt_service.publish(f"auradeck/device/{mac}/gcp", data)
-                
-                if pid == "default":
-                    mqtt_service.publish("auradeck/gcp", data)
+                data = run_async_safe(get_gcp_multi_project_billing(pid))
+                _publish_profile_service_payload("gcp", pid, data, mappings)
                 logger.info(f"☁️ [GCP Billing] Polled profile '{pid}' (interval: {intervals.get('gcp_mins', 30)}m)")
     except Exception as e:
         logger.error(f"Error in background GCP Billing poller: {e}")
@@ -567,14 +545,8 @@ def trigger_weather_polling(target_profile_id: Optional[str] = None, force: bool
                 lon = float(prof_settings.get("weather_lon", 100.5018))
                 loc_name = prof_settings.get("weather_location_name")
                 
-                data = asyncio.run(get_hourly_weather_forecast(latitude=lat, longitude=lon, location_name=loc_name))
-                
-                for mac, m_data in mappings.items():
-                    if m_data.get("profile_id") == pid:
-                        mqtt_service.publish(f"auradeck/device/{mac}/weather", data)
-                
-                if pid == "default":
-                    mqtt_service.publish("auradeck/weather", data)
+                data = run_async_safe(get_hourly_weather_forecast(latitude=lat, longitude=lon, location_name=loc_name))
+                _publish_profile_service_payload("weather", pid, data, mappings)
                 logger.info(f"🌦️ [Weather] Polled profile '{pid}' (lat={lat}, lon={lon}, interval: {intervals.get('weather_mins', 30)}m)")
     except Exception as e:
         logger.error(f"Error in background Weather poller: {e}")
@@ -589,7 +561,7 @@ def trigger_antigravity_polling(force: bool = False):
 
         if force or (now - last_poll >= interval_secs):
             LAST_POLL_TIMESTAMPS.setdefault("global", {})["antigravity"] = now
-            data = asyncio.run(get_antigravity_credits())
+            data = run_async_safe(get_antigravity_credits())
             mqtt_service.publish("auradeck/antigravity", data)
             
             mappings = load_device_mappings()
@@ -1473,7 +1445,6 @@ async def api_manual_sync(service: str, active_profile_id: Optional[str] = Cooki
         prof_settings = load_profile_settings(pid)
         watchlist_items = prof_settings.get("stock_watchlist")
         data = await get_multi_asset_prices(watchlist_items=watchlist_items)
-        trigger_stocks_polling()
     elif service == "weather":
         from app.services.weather import get_hourly_weather_forecast
         prof_settings = load_profile_settings(pid)

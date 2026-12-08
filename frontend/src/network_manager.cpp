@@ -46,7 +46,7 @@ bool AuraNetworkManager::begin(PCF85063RTC* rtc) {
     m_mqttClient.setClient(m_espClient);
     m_mqttClient.setServer(MQTT_SERVER, MQTT_PORT);
     m_mqttClient.setCallback(staticMqttCallback);
-    m_mqttClient.setBufferSize(1024 * 4); // Limit to 4KB buffer for large stock/calendar payloads
+    m_mqttClient.setBufferSize(1024 * 8); // 8KB buffer for 15-event Thai calendar & multi-property GA4/GCP payloads
 
     return true;
 }
@@ -139,21 +139,9 @@ void AuraNetworkManager::connectMqtt() {
         if (m_mqttClient.connect(clientId.c_str())) {
             Serial.println("✅ Connected to MQTT Broker successfully.");
 
-            // Subscribe to generic dev/test topics (backward compat with Developer Sandbox)
-            m_mqttClient.subscribe("auradeck/spotify");
-            m_mqttClient.subscribe("auradeck/calendar");
-            m_mqttClient.subscribe("auradeck/todos");
-            m_mqttClient.subscribe("auradeck/stocks");
-            m_mqttClient.subscribe("auradeck/ga4");
-            m_mqttClient.subscribe("auradeck/gcp");
-            m_mqttClient.subscribe("auradeck/analytics");
-            m_mqttClient.subscribe("auradeck/antigravity");
-            m_mqttClient.subscribe("auradeck/weather");
-            m_mqttClient.subscribe("auradeck/time_sync");
-            m_mqttClient.subscribe("auradeck/display_config");
-            Serial.println("📬 Subscribed to generic AuraDeck topics (dev mode).");
-
-            // Restore device-specific topics from NVS if previously paired
+            // Restore device-specific MAC from NVS first so paired devices do NOT
+            // subscribe to generic "default" profile topics (prevents default/empty data
+            // from overwriting real paired profile data on reconnect or background poll).
             if (m_deviceMac[0] == '\0') {
                 m_prefs.begin("auradeck", true); // read-only
                 String savedMac = m_prefs.getString("device_mac", "");
@@ -164,9 +152,24 @@ void AuraNetworkManager::connectMqtt() {
                 }
             }
 
-            // If device is paired (fresh or restored from NVS), subscribe to device topics
+            // Always subscribe to global host-level topics
+            m_mqttClient.subscribe("auradeck/time_sync");
+            m_mqttClient.subscribe("auradeck/antigravity");
+
             if (m_deviceMac[0] != '\0') {
+                // Paired production mode: only subscribe to device-specific profile topics
                 subscribeDeviceTopics(m_deviceMac);
+            } else {
+                // Unpaired / dev mode: subscribe to generic fallback topics
+                m_mqttClient.subscribe("auradeck/spotify");
+                m_mqttClient.subscribe("auradeck/calendar");
+                m_mqttClient.subscribe("auradeck/todos");
+                m_mqttClient.subscribe("auradeck/stocks");
+                m_mqttClient.subscribe("auradeck/ga4");
+                m_mqttClient.subscribe("auradeck/gcp");
+                m_mqttClient.subscribe("auradeck/weather");
+                m_mqttClient.subscribe("auradeck/display_config");
+                Serial.println("📬 Subscribed to generic AuraDeck topics (unpaired/dev mode).");
             }
         } else {
             Serial.printf("❌ MQTT connection failed! State error code: %d\n", m_mqttClient.state());
@@ -188,8 +191,17 @@ void AuraNetworkManager::subscribeDeviceTopics(const char* mac) {
         return;
     }
 
+    // Unsubscribe from generic per-profile topics so "default" profile messages
+    // cannot overwrite this paired device's real profile data
+    const char* genericPerProfile[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "analytics", "weather", "display_config" };
+    for (const char* svc : genericPerProfile) {
+        char gTopic[48];
+        snprintf(gTopic, sizeof(gTopic), "auradeck/%s", svc);
+        m_mqttClient.unsubscribe(gTopic);
+    }
+
     // Subscribe to per-device MAC-addressed production topics as per API.md
-    const char* services[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "analytics", "antigravity", "weather", "time_sync", "display_config" };
+    const char* services[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "antigravity", "weather", "time_sync", "display_config" };
     for (const char* svc : services) {
         char topic[64];
         snprintf(topic, sizeof(topic), "auradeck/device/%s/%s", mac, svc);
@@ -307,6 +319,14 @@ void AuraNetworkManager::handleMqttMessage(const char* topic, JsonVariantConst d
     if (service == nullptr) {
         Serial.printf("⚠️ Unrecognized MQTT topic format: %s\n", topic);
         return;
+    }
+
+    // Guard: when paired, ignore generic per-profile topics (allow only global host topics)
+    if (m_deviceMac[0] != '\0' && !isDeviceTopic) {
+        if (strcmp(service, "time_sync") != 0 && strcmp(service, "antigravity") != 0) {
+            Serial.printf("🛡️ Ignored generic topic '%s' while paired to MAC %s.\n", topic, m_deviceMac);
+            return;
+        }
     }
 
     if (strcmp(service, "spotify") == 0) {
