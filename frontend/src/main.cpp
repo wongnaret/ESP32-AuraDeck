@@ -13,6 +13,7 @@
 #include "drivers/key_button.h"
 #include "network_manager.h"
 #include "pairing_manager.h"
+#include "screen_rotator.h"
 #include "ui/ui_manager.h"
 #include "ui/pages/page_pairing.h"
 #include "ui/pages/page_spotify.h"
@@ -26,6 +27,8 @@ KeyButton          g_bootButton(PIN_BOOT_BUTTON); // Context-aware Action button
 AuraNetworkManager g_network;
 UIManager          g_ui;
 PairingManager     g_pairing; ///< TV-style pairing manager
+ScreenRotator      g_rotator; ///< Smart auto-rotation manager
+bool               g_isSpotifyPlaying = false; ///< Updated live by MQTT spotify handler
 
 // In-Memory UI State Variables
 int g_currentPageIndex = 0;
@@ -168,6 +171,7 @@ void setup() {
 
     // 9. Start Network Services (Wi-Fi, NTP auto-sync, MQTT subscribers)
     g_ui.drawBootStatus("Connecting to Local Hotspot...", 95);
+    g_rotator.begin();
     g_network.begin(&g_rtc);
 
     // 10. Transition cleanly to Interactive Dashboard
@@ -190,6 +194,9 @@ void loop() {
     // 3. Process safe thread/ISR boundary UI page rotations (only when NOT in pairing mode)
     if (g_pageChanged && !g_isPairingMode) {
         g_pageChanged = false;
+        g_rotator.notifyUserInteraction();
+        g_lastGa4CycleTime = now;
+        g_lastGcpCycleTime = now;
         Serial.printf("🔄 Screen Event: Active UI page rotated to Page [%d/%d].\n",
                       g_currentPageIndex + 1, TOTAL_PAGES);
         g_ui.showPage(g_currentPageIndex);
@@ -201,6 +208,7 @@ void loop() {
     // 3a. Process Context-Aware Action Button (BOOT / GPIO0)
     if (g_actionTriggered && !g_isPairingMode) {
         g_actionTriggered = false;
+        g_rotator.notifyUserInteraction();
         Serial.printf("⚡ Action Button (BOOT) triggered on Page %d\n", g_currentPageIndex);
         
         if (g_currentPageIndex == 4) {
@@ -388,6 +396,16 @@ void loop() {
     if (g_currentPageIndex == 7 && (now - g_lastGcpCycleTime >= 15000)) {
         g_lastGcpCycleTime = now;
         g_ui.cycleGcpProject();
+    }
+
+    // 7a. Smart ambient Screen Auto-Rotate (respects manual KEY/BOOT idle pause & idle Spotify skip)
+    int nextAutoPage = g_rotator.tick(now, g_currentPageIndex, TOTAL_PAGES, g_isPairingMode, g_isSpotifyPlaying);
+    if (nextAutoPage >= 0 && nextAutoPage < TOTAL_PAGES) {
+        g_currentPageIndex = nextAutoPage;
+        g_lastGa4CycleTime = now;
+        g_lastGcpCycleTime = now;
+        Serial.printf("🔄 [Auto-Rotate] Advancing to Page [%d/%d]\n", g_currentPageIndex + 1, TOTAL_PAGES);
+        g_ui.showPage(g_currentPageIndex);
     }
 
     // 8. Print physical clock telemetry to Serial Console every 10 seconds

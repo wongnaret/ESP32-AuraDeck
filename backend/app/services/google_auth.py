@@ -18,6 +18,14 @@ DEFAULT_POLLING_INTERVALS: Dict[str, int] = {
     "time_sync_secs": 10
 }
 
+DEFAULT_SCREEN_ROTATION: Dict[str, Any] = {
+    "enabled": True,
+    "interval_secs": 120,
+    "idle_pause_secs": 300,
+    "pages": [0, 1, 2, 3, 4, 5, 6, 7],
+    "skip_idle_spotify": True,
+}
+
 def load_profile_settings(profile_id: str) -> Dict[str, Any]:
     """Loads settings.json for a specific profile, ensuring defaults exist."""
     profile_dir = os.path.join(settings.TOKENS_DIR, "profiles", profile_id)
@@ -51,6 +59,51 @@ def get_profile_polling_intervals(profile_id: str) -> Dict[str, int]:
             if k in merged and isinstance(v, (int, float)) and v > 0:
                 merged[k] = int(v)
     return merged
+
+
+def normalize_screen_rotation(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Normalizes and clamps screen auto-rotation config against safe bounds."""
+    cfg = {
+        "enabled": DEFAULT_SCREEN_ROTATION["enabled"],
+        "interval_secs": DEFAULT_SCREEN_ROTATION["interval_secs"],
+        "idle_pause_secs": DEFAULT_SCREEN_ROTATION["idle_pause_secs"],
+        "pages": list(DEFAULT_SCREEN_ROTATION["pages"]),
+        "skip_idle_spotify": DEFAULT_SCREEN_ROTATION["skip_idle_spotify"],
+    }
+    if not isinstance(raw, dict):
+        return cfg
+
+    if "enabled" in raw and raw["enabled"] is not None:
+        cfg["enabled"] = bool(raw["enabled"])
+    if "interval_secs" in raw and raw["interval_secs"] is not None:
+        try:
+            cfg["interval_secs"] = max(15, min(3600, int(raw["interval_secs"])))
+        except (ValueError, TypeError):
+            pass
+    if "idle_pause_secs" in raw and raw["idle_pause_secs"] is not None:
+        try:
+            cfg["idle_pause_secs"] = max(0, min(3600, int(raw["idle_pause_secs"])))
+        except (ValueError, TypeError):
+            pass
+    if "pages" in raw and isinstance(raw["pages"], list):
+        valid_pages = []
+        for p in raw["pages"]:
+            try:
+                pi = int(p)
+                if 0 <= pi <= 7 and pi not in valid_pages:
+                    valid_pages.append(pi)
+            except (ValueError, TypeError):
+                continue
+        cfg["pages"] = sorted(valid_pages)
+    if "skip_idle_spotify" in raw and raw["skip_idle_spotify"] is not None:
+        cfg["skip_idle_spotify"] = bool(raw["skip_idle_spotify"])
+    return cfg
+
+
+def get_profile_screen_rotation(profile_id: str) -> Dict[str, Any]:
+    """Returns normalized screen auto-rotation configuration for a profile."""
+    settings_data = load_profile_settings(profile_id)
+    return normalize_screen_rotation(settings_data.get("screen_rotation"))
 
 def save_profile_settings(profile_id: str, data: Dict[str, Any]):
     """Saves settings.json for a specific profile."""

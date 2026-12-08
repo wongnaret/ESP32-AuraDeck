@@ -5,10 +5,13 @@
 
 #include "network_manager.h"
 #include "config.h"
+#include "screen_rotator.h"
 #include "ui/ui_manager.h"
 
-// External global UI Manager reference
+// External global references
 extern UIManager g_ui;
+extern ScreenRotator g_rotator;
+extern bool g_isSpotifyPlaying;
 
 // Singleton pointer for the static callback routing
 static AuraNetworkManager* s_instance = nullptr;
@@ -147,6 +150,7 @@ void AuraNetworkManager::connectMqtt() {
             m_mqttClient.subscribe("auradeck/antigravity");
             m_mqttClient.subscribe("auradeck/weather");
             m_mqttClient.subscribe("auradeck/time_sync");
+            m_mqttClient.subscribe("auradeck/display_config");
             Serial.println("📬 Subscribed to generic AuraDeck topics (dev mode).");
 
             // Restore device-specific topics from NVS if previously paired
@@ -185,7 +189,7 @@ void AuraNetworkManager::subscribeDeviceTopics(const char* mac) {
     }
 
     // Subscribe to per-device MAC-addressed production topics as per API.md
-    const char* services[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "analytics", "antigravity", "weather", "time_sync" };
+    const char* services[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "analytics", "antigravity", "weather", "time_sync", "display_config" };
     for (const char* svc : services) {
         char topic[64];
         snprintf(topic, sizeof(topic), "auradeck/device/%s/%s", mac, svc);
@@ -307,6 +311,7 @@ void AuraNetworkManager::handleMqttMessage(const char* topic, JsonVariantConst d
 
     if (strcmp(service, "spotify") == 0) {
         bool isPlaying = data["is_playing"] | false;
+        g_isSpotifyPlaying = isPlaying;
         if (isPlaying) {
             const char* track = data["title"] | data["track"] | "Unknown Track";
             const char* artist = data["artist"] | "Unknown Artist";
@@ -409,6 +414,10 @@ void AuraNetworkManager::handleMqttMessage(const char* topic, JsonVariantConst d
             Serial.printf("  ⏰ Time Synced via Backend MQTT: %04d-%02d-%02d %02d:%02d:%02d\n",
                           yr, mon, day, hr, min, sec);
         }
+    }
+    else if (strcmp(service, "display_config") == 0) {
+        g_rotator.applyConfig(data);
+        return;
     }
 
     // Normalize topic to generic form before forwarding to UI pages.

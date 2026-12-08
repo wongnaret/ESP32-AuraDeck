@@ -81,6 +81,19 @@ Lists all non-hidden Google Calendars (Primary, Shared, Subscribed) accessible v
     ]
     ```
 
+#### `GET /api/v1/profile/rotation` & `POST /api/v1/profile/rotation`
+Retrieves or updates the ESP32 Screen Auto-Rotate configuration and immediately publishes it as a retained MQTT message to `auradeck/device/{mac}/display_config` (and `auradeck/display_config` for the default profile).
+*   **Payload (`application/json`):**
+    ```json
+    {
+      "enabled": true,
+      "interval_secs": 120,
+      "idle_pause_secs": 300,
+      "pages": [0, 1, 2, 3, 4, 5, 6, 7],
+      "skip_idle_spotify": true
+    }
+    ```
+
 #### `POST /api/profiles/{profile_id}/upload-secrets`
 Accepts a JSON upload of OAuth client secrets or legacy single-project Service Account credentials.
 *   **Query Parameters:** `type` (Supported options: `oauth`, `service_account`)

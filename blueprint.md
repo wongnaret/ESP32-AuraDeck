@@ -511,6 +511,7 @@ The Web Control Center (`backend/app/templates/auth.html`) is structured into 3 
 
 ### Zone 3: 📺 Hardware, Network & Polling Intervals
 * **Background Sync Intervals:** 6 independent frequency dropdown selectors with live instant-sync trigger.
+* **Screen Auto-Rotate:** Configurable ambient screen rotation (default: every 2 mins, 5-minute manual idle pause after any `KEY`/`BOOT` press, per-page checklist `0..7`, and automatic skip of idle Spotify) pushed via retained MQTT (`auradeck/display_config`) and persisted in ESP32 NVS.
 * **Pair AuraDeck Screen:** 6-digit TV-style screen pairing PIN manager.
 * **AuraDeck Local Access Point:** Real-time host hotspot AP status and remote reboot control.
 

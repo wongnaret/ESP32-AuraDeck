@@ -115,6 +115,23 @@ async function loadProfileConfig() {
             setVal('interval-ga4', pi.ga4_mins);
             setVal('interval-gcp', pi.gcp_mins);
         }
+
+        // Populate Screen Auto-Rotate controls if present
+        if (data.screen_rotation) {
+            const sr = data.screen_rotation;
+            const enEl = document.getElementById('rotation-enabled');
+            const intEl = document.getElementById('rotation-interval-secs');
+            const idleEl = document.getElementById('rotation-idle-pause-secs');
+            const skipEl = document.getElementById('rotation-skip-spotify');
+            if (enEl) enEl.checked = sr.enabled !== false;
+            if (intEl && sr.interval_secs) intEl.value = String(sr.interval_secs);
+            if (idleEl && sr.idle_pause_secs !== undefined) idleEl.value = String(sr.idle_pause_secs);
+            if (skipEl) skipEl.checked = sr.skip_idle_spotify !== false;
+            const activePages = Array.isArray(sr.pages) ? sr.pages : [0, 1, 2, 3, 4, 5, 6, 7];
+            document.querySelectorAll('#rotation-pages-container input[type="checkbox"]').forEach(cb => {
+                cb.checked = activePages.includes(parseInt(cb.value, 10));
+            });
+        }
     } catch (err) {
         console.error("Failed to load profile configuration: ", err);
     }
@@ -214,6 +231,42 @@ async function savePollingIntervals() {
     } catch (err) {
         console.error(err);
         showToast("Network error updating intervals.", false);
+    }
+}
+
+// Screen Auto-Rotate Configuration
+async function saveScreenRotation() {
+    const enabled = document.getElementById('rotation-enabled')?.checked ?? true;
+    const interval_secs = parseInt(document.getElementById('rotation-interval-secs')?.value || '120', 10);
+    const idle_pause_secs = parseInt(document.getElementById('rotation-idle-pause-secs')?.value || '300', 10);
+    const skip_idle_spotify = document.getElementById('rotation-skip-spotify')?.checked ?? true;
+    const pages = [];
+    document.querySelectorAll('#rotation-pages-container input[type="checkbox"]').forEach(cb => {
+        if (cb.checked) pages.push(parseInt(cb.value, 10));
+    });
+
+    try {
+        const res = await fetch('/api/v1/profile/rotation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                profile_id: profileId,
+                enabled,
+                interval_secs,
+                idle_pause_secs,
+                pages,
+                skip_idle_spotify
+            })
+        });
+        const data = await res.json();
+        if (res.ok) {
+            showToast("🔄 Screen Auto-Rotate settings saved & synced!");
+        } else {
+            showToast(data.detail || "Failed to save rotation settings.", false);
+        }
+    } catch (err) {
+        console.error(err);
+        showToast("Network error saving rotation settings.", false);
     }
 }
 

@@ -8,9 +8,10 @@
     </div>
 </div>
 
-<div class="zone-grid-2col">
-    <!-- Left Column: Background Polling Intervals -->
-    <div class="card" id="polling-intervals-card">
+<div class="zone-grid-2col zone-balanced">
+    <!-- Left Column: Background Polling Intervals & Screen Auto-Rotate -->
+    <div class="zone-col">
+        <div class="card" id="polling-intervals-card">
         <div class="card-header" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
             <h3 class="card-title">⏱️ Background Sync Intervals (ความถี่ในการอัปเดตข้อมูล)</h3>
             <span class="status-badge" style="background: rgba(59, 130, 246, 0.15); color: #60a5fa; font-size: 0.8rem;">Live Poller</span>
@@ -107,16 +108,86 @@
             </div>
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-size: 0.8rem; color: var(--text-muted);">🎵 Spotify ทำงานแบบ Real-time (5s) อัตโนมัติ</span>
-            <button class="btn btn-primary" onclick="savePollingIntervals()" style="width: auto; padding: 10px 24px;">
-                💾 Save & Sync to Screens
-            </button>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-size: 0.8rem; color: var(--text-muted);">🎵 Spotify ทำงานแบบ Real-time (5s) อัตโนมัติ</span>
+                <button class="btn btn-primary" onclick="savePollingIntervals()" style="width: auto; padding: 10px 24px;">
+                    💾 Save & Sync to Screens
+                </button>
+            </div>
+        </div>
+
+        <!-- Screen Auto-Rotate Settings Card -->
+        <div class="card" id="screen-rotation-card">
+            <div class="card-header" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
+                <h3 class="card-title">🔄 Screen Auto-Rotate (เวียนหน้าจออัตโนมัติ)</h3>
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; cursor: pointer;">
+                    <input type="checkbox" id="rotation-enabled" checked style="width: 16px; height: 16px; cursor: pointer;">
+                    <span>เปิดใช้งาน</span>
+                </label>
+            </div>
+            <p class="card-desc" style="margin-bottom: 14px;">
+                เวียนสลับหน้าจออัตโนมัติเมื่อไม่ได้กดปุ่ม และพักการเวียนชั่วคราวหลังกดปุ่ม KEY/BOOT เพื่อไม่ให้สลับหนีขณะอ่าน
+            </p>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
+                <div class="form-group" style="margin: 0;">
+                    <label for="rotation-interval-secs" style="display: block; font-size: 0.82rem; margin-bottom: 6px;">
+                        ⏱️ เวียนหน้าทุกๆ (Rotate Interval)
+                    </label>
+                    <select id="rotation-interval-secs" style="width: 100%; padding: 8px 10px; font-size: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: var(--text-main);">
+                        <option value="30">ทุก 30 วินาที</option>
+                        <option value="60">ทุก 1 นาที</option>
+                        <option value="120" selected>ทุก 2 นาที (แนะนำ)</option>
+                        <option value="180">ทุก 3 นาที</option>
+                        <option value="300">ทุก 5 นาที</option>
+                        <option value="600">ทุก 10 นาที</option>
+                    </select>
+                </div>
+
+                <div class="form-group" style="margin: 0;">
+                    <label for="rotation-idle-pause-secs" style="display: block; font-size: 0.82rem; margin-bottom: 6px;">
+                        ✋ พักหลังกดปุ่ม (Manual Idle Pause)
+                    </label>
+                    <select id="rotation-idle-pause-secs" style="width: 100%; padding: 8px 10px; font-size: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: var(--text-main);">
+                        <option value="60">พัก 1 นาที</option>
+                        <option value="180">พัก 3 นาที</option>
+                        <option value="300" selected>พัก 5 นาที (แนะนำ)</option>
+                        <option value="600">พัก 10 นาที</option>
+                        <option value="900">พัก 15 นาที</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="margin-bottom: 12px;">
+                <label style="display: block; font-size: 0.82rem; margin-bottom: 6px; color: var(--text-muted);">
+                    หน้าที่ต้องการให้เวียนอัตโนมัติ (ปุ่ม KEY ยังกดดูได้ครบทุกหน้า):
+                </label>
+                <div class="checkbox-grid" id="rotation-pages-container">
+                    <label class="checkbox-item"><input type="checkbox" value="0" checked><span>0: Home & Weather</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="1" checked><span>1: Antigravity AI</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="2" checked><span>2: Market Quotes</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="3" checked><span>3: Task Checklist</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="4" checked><span>4: Google Calendar</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="5" checked><span>5: Spotify Music</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="6" checked><span>6: GA4 Analytics</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="7" checked><span>7: GCP Billing</span></label>
+                </div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--text-muted); cursor: pointer;">
+                    <input type="checkbox" id="rotation-skip-spotify" checked style="width: 15px; height: 15px; cursor: pointer;">
+                    <span>ข้ามหน้า Spotify อัตโนมัติเมื่อไม่ได้เปิดเพลง</span>
+                </label>
+                <button class="btn btn-primary" onclick="saveScreenRotation()" style="width: auto; padding: 10px 24px;">
+                    💾 Save & Sync Rotation
+                </button>
+            </div>
         </div>
     </div>
 
     <!-- Right Column: Screen Pairing & Local AP Status -->
-    <div style="display: flex; flex-direction: column; gap: 24px;">
+    <div class="zone-col">
         <!-- Screen Pairing Code Manager -->
         <div class="card">
             <h3 class="card-title" style="margin-bottom: 12px;">📺 Pair AuraDeck Screen</h3>

@@ -24,7 +24,9 @@ from app.services.google_auth import (
     load_profile_settings,
     save_profile_settings,
     get_profile_polling_intervals,
-    DEFAULT_POLLING_INTERVALS
+    DEFAULT_POLLING_INTERVALS,
+    get_profile_screen_rotation,
+    normalize_screen_rotation,
 )
 from app.services.spotify import get_spotify_currently_playing
 from app.services.google_api import get_google_calendar_and_tasks, get_google_task_lists, get_google_calendars
@@ -134,6 +136,15 @@ class ProfileIntervalsUpdateRequest(BaseModel):
     gcp_mins: Optional[int] = None
     analytics_mins: Optional[int] = None
     time_sync_secs: Optional[int] = None
+
+
+class ScreenRotationUpdateRequest(BaseModel):
+    profile_id: Optional[str] = None
+    enabled: Optional[bool] = None
+    interval_secs: Optional[int] = None
+    idle_pause_secs: Optional[int] = None
+    pages: Optional[List[int]] = None
+    skip_idle_spotify: Optional[bool] = None
 
 class Ga4TestRequest(BaseModel):
     property_id: str
@@ -801,7 +812,52 @@ def api_get_profile_config(profile_id: str, active_profile_id: Optional[str] = C
         "weather_lat": settings_data.get("weather_lat", 13.7563),
         "weather_lon": settings_data.get("weather_lon", 100.5018),
         "weather_location_name": settings_data.get("weather_location_name", ""),
-        "polling_intervals": get_profile_polling_intervals(profile_id)
+        "polling_intervals": get_profile_polling_intervals(profile_id),
+        "screen_rotation": get_profile_screen_rotation(profile_id),
+    }
+
+
+def publish_display_rotation_config(profile_id: str, rotation_cfg: Dict[str, Any]) -> None:
+    """Publishes retained screen auto-rotation config to all paired ESP32 screens for a profile."""
+    try:
+        mappings = load_device_mappings()
+        for mac, m_data in mappings.items():
+            if m_data.get("profile_id") == profile_id:
+                mqtt_service.publish(f"auradeck/device/{mac}/display_config", rotation_cfg, retain=True)
+        if profile_id == "default":
+            mqtt_service.publish("auradeck/display_config", rotation_cfg, retain=True)
+    except Exception as e:
+        logger.error(f"Error publishing display_config for profile '{profile_id}': {e}")
+
+
+@app.get("/api/v1/profile/rotation")
+def api_get_profile_rotation(profile_id: Optional[str] = Query(None), active_profile_id: Optional[str] = Cookie(None)):
+    """Retrieves current screen auto-rotate configuration for a profile."""
+    pid = profile_id or active_profile_id or "default"
+    return {
+        "profile_id": pid,
+        "screen_rotation": get_profile_screen_rotation(pid),
+    }
+
+
+@app.post("/api/v1/profile/rotation")
+def api_save_profile_rotation(req: ScreenRotationUpdateRequest, active_profile_id: Optional[str] = Cookie(None)):
+    """Saves screen auto-rotate configuration and pushes it via retained MQTT to paired ESP32 displays."""
+    pid = req.profile_id or active_profile_id or "default"
+    prof_settings = load_profile_settings(pid)
+    current = get_profile_screen_rotation(pid)
+    updates = req.dict(exclude_unset=True)
+    updates.pop("profile_id", None)
+    merged = {**current, **updates}
+    normalized = normalize_screen_rotation(merged)
+    prof_settings["screen_rotation"] = normalized
+    save_profile_settings(pid, prof_settings)
+    publish_display_rotation_config(pid, normalized)
+    return {
+        "status": "success",
+        "message": "Screen auto-rotate settings saved and synced to ESP32!",
+        "profile_id": pid,
+        "screen_rotation": normalized,
     }
 
 
