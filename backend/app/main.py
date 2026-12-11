@@ -622,6 +622,18 @@ def get_login_page(request: Request):
     return templates.TemplateResponse("login.html", {"request": request})
 
 
+@app.get("/privacy", response_class=HTMLResponse)
+def get_privacy_page(request: Request):
+    """Renders the public Privacy Policy page required for Google OAuth branding."""
+    return templates.TemplateResponse("privacy.html", {"request": request})
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def get_terms_page(request: Request):
+    """Renders the public Terms of Service page required for Google OAuth branding."""
+    return templates.TemplateResponse("terms.html", {"request": request})
+
+
 @app.get("/select-profile/{profile_id}")
 def select_profile(profile_id: str):
     """Deprecated profile selection route."""

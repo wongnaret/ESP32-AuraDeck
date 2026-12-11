@@ -6,6 +6,13 @@ This document describes all local REST endpoints, OAuth2 flows, and MQTT pub-sub
 
 ## 🔌 Local REST API Endpoints
 
+### 0. Public Web & OAuth Branding Pages
+
+#### `GET /privacy` & `GET /terms`
+Publicly accessible (no login required) Privacy Policy and Terms of Service pages styled with the AuraDeck theme, suitable for Google OAuth Consent Screen branding URLs.
+
+---
+
 ### 1. Multi-Profile Session Management
 
 #### `GET /api/profiles`

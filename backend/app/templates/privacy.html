@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy Policy — AuraDeck</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #060713;
+            --card-bg: rgba(13, 15, 33, 0.72);
+            --border-color: rgba(255, 255, 255, 0.08);
+            --primary: #7c3aed;
+            --secondary: #06b6d4;
+            --text-main: #f9fafb;
+            --text-muted: #9ca3af;
+            --font-display: 'Space Grotesk', sans-serif;
+            --font-sans: 'Outfit', sans-serif;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: var(--font-sans);
+            min-height: 100vh;
+            line-height: 1.65;
+            padding: 2.5rem 1.25rem;
+        }
+        .container {
+            max-width: 760px;
+            margin: 0 auto;
+        }
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            padding: 2.5rem;
+            position: relative;
+            overflow: hidden;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+        }
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 4px;
+            background: linear-gradient(90deg, var(--primary), var(--secondary));
+        }
+        h1 {
+            font-family: var(--font-display);
+            font-size: 1.9rem;
+            margin-bottom: 0.35rem;
+        }
+        .subtitle {
+            color: var(--text-muted);
+            font-size: 0.92rem;
+            margin-bottom: 1.75rem;
+        }
+        h2 {
+            font-family: var(--font-display);
+            font-size: 1.15rem;
+            margin-top: 1.5rem;
+            margin-bottom: 0.5rem;
+            color: #e5e7eb;
+        }
+        p, li {
+            color: #d1d5db;
+            font-size: 0.96rem;
+        }
+        ul {
+            margin: 0.5rem 0 0.75rem 1.25rem;
+        }
+        li { margin-bottom: 0.35rem; }
+        a {
+            color: #22d3ee;
+            text-decoration: none;
+        }
+        a:hover { text-decoration: underline; }
+        .footer-nav {
+            margin-top: 2rem;
+            padding-top: 1.25rem;
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            font-size: 0.9rem;
+            color: var(--text-muted);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <h1>Privacy Policy</h1>
+            <p class="subtitle">AuraDeck Smart Desk Dashboard &bull; Effective Date: December 2026</p>
+
+            <h2>1. Overview</h2>
+            <p>
+                AuraDeck is a self-hosted smart desk dashboard gateway that connects authorized personal services to a local ESP32-S3 e-paper/RLCD display over a private local network. This Privacy Policy explains how AuraDeck accesses, stores, and uses your data.
+            </p>
+
+            <h2>2. Information We Access</h2>
+            <p>When you sign in with Google or connect optional integrations, AuraDeck requests only the minimum read-only permissions required to display your personal dashboard widgets:</p>
+            <ul>
+                <li><strong>Google Account Profile (openid, email, profile):</strong> Used to identify your local AuraDeck profile and display your profile name.</li>
+                <li><strong>Google Calendar (calendar.readonly):</strong> Used solely to display your upcoming calendar events and monthly agenda indicators on your paired AuraDeck screen.</li>
+                <li><strong>Google Tasks (tasks.readonly):</strong> Used solely to display your active checklist items on your paired AuraDeck screen.</li>
+                <li><strong>Google Analytics (analytics.readonly, optional):</strong> Used solely to display real-time and 7-day traffic metrics for properties you explicitly configure.</li>
+            </ul>
+
+            <h2>3. How Your Data Is Used and Stored</h2>
+            <ul>
+                <li><strong>Local-Only Storage:</strong> OAuth tokens and profile settings are stored locally on your self-hosted server (Raspberry Pi / Docker volume) and are never transmitted to any third-party analytics, advertising, or external storage service.</li>
+                <li><strong>No Selling or Sharing:</strong> AuraDeck does not sell, rent, or share Google user data with third parties.</li>
+                <li><strong>Google API Limited Use Compliance:</strong> AuraDeck's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+            </ul>
+
+            <h2>4. Data Retention &amp; Revocation</h2>
+            <p>
+                Cached telemetry is held in memory and local MQTT broker state strictly for rendering on your paired display. You may delete your profile and stored tokens at any time from the AuraDeck dashboard, or revoke AuraDeck's access directly from your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Permissions</a> page.
+            </p>
+
+            <h2>5. Contact</h2>
+            <p>
+                If you have any questions regarding this Privacy Policy or data handling, please contact <a href="mailto:admin@trailhub.in.th">admin@trailhub.in.th</a>.
+            </p>
+
+            <div class="footer-nav">
+                <a href="/login">&larr; Back to AuraDeck Sign In</a>
+                <a href="/terms">Terms of Service &rarr;</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

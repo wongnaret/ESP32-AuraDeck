@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Terms of Service — AuraDeck</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #060713;
+            --card-bg: rgba(13, 15, 33, 0.72);
+            --border-color: rgba(255, 255, 255, 0.08);
+            --primary: #7c3aed;
+            --secondary: #06b6d4;
+            --text-main: #f9fafb;
+            --text-muted: #9ca3af;
+            --font-display: 'Space Grotesk', sans-serif;
+            --font-sans: 'Outfit', sans-serif;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: var(--font-sans);
+            min-height: 100vh;
+            line-height: 1.65;
+            padding: 2.5rem 1.25rem;
+        }
+        .container {
+            max-width: 760px;
+            margin: 0 auto;
+        }
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            padding: 2.5rem;
+            position: relative;
+            overflow: hidden;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+        }
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 4px;
+            background: linear-gradient(90deg, var(--primary), var(--secondary));
+        }
+        h1 {
+            font-family: var(--font-display);
+            font-size: 1.9rem;
+            margin-bottom: 0.35rem;
+        }
+        .subtitle {
+            color: var(--text-muted);
+            font-size: 0.92rem;
+            margin-bottom: 1.75rem;
+        }
+        h2 {
+            font-family: var(--font-display);
+            font-size: 1.15rem;
+            margin-top: 1.5rem;
+            margin-bottom: 0.5rem;
+            color: #e5e7eb;
+        }
+        p, li {
+            color: #d1d5db;
+            font-size: 0.96rem;
+        }
+        ul {
+            margin: 0.5rem 0 0.75rem 1.25rem;
+        }
+        li { margin-bottom: 0.35rem; }
+        a {
+            color: #22d3ee;
+            text-decoration: none;
+        }
+        a:hover { text-decoration: underline; }
+        .footer-nav {
+            margin-top: 2rem;
+            padding-top: 1.25rem;
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            font-size: 0.9rem;
+            color: var(--text-muted);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <h1>Terms of Service</h1>
+            <p class="subtitle">AuraDeck Smart Desk Dashboard &bull; Effective Date: December 2026</p>
+
+            <h2>1. Acceptance of Terms</h2>
+            <p>
+                By accessing or using the AuraDeck web dashboard and paired ESP32-S3 display software, you agree to be bound by these Terms of Service.
+            </p>
+
+            <h2>2. Self-Hosted Personal Use</h2>
+            <p>
+                AuraDeck is provided as a self-hosted personal productivity dashboard. You are responsible for securing your own host device, local network, API credentials, and OAuth tokens.
+            </p>
+
+            <h2>3. Third-Party Services</h2>
+            <p>
+                AuraDeck integrates with third-party APIs (such as Google Calendar, Google Tasks, Google Analytics, Google Cloud Billing, Spotify, Yahoo Finance, and Open-Meteo). Your use of those integrations is also subject to each provider's respective terms of service and API rate limits.
+            </p>
+
+            <h2>4. Disclaimer of Warranties</h2>
+            <p>
+                AuraDeck is provided "as is" and "as available" without warranties of any kind, express or implied. Financial quotes, weather forecasts, billing estimates, and schedules displayed on the screen are for informational convenience only.
+            </p>
+
+            <h2>5. Termination &amp; Revocation</h2>
+            <p>
+                You may stop using AuraDeck at any time by deleting your local profile and revoking third-party OAuth permissions in your Google or Spotify account settings.
+            </p>
+
+            <h2>6. Contact</h2>
+            <p>
+                For questions regarding these Terms of Service, contact <a href="mailto:admin@trailhub.in.th">admin@trailhub.in.th</a>.
+            </p>
+
+            <div class="footer-nav">
+                <a href="/login">&larr; Back to AuraDeck Sign In</a>
+                <a href="/privacy">Privacy Policy &rarr;</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
