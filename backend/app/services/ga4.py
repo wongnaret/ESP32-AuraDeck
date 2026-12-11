@@ -62,7 +62,7 @@ def _get_configured_ga4_properties(profile_id: str) -> List[Dict[str, Any]]:
     if not properties:
         from app.services.google_auth import load_profile_settings
         prof_settings = load_profile_settings(profile_id)
-        single_prop = prof_settings.get("ga_property_id") or settings.GA4_PROPERTY_ID
+        single_prop = prof_settings.get("ga_property_id")
         if single_prop and single_prop != "mock_property_id":
             prop_name = prof_settings.get("ga_property_name") or f"Property {single_prop}"
             properties.append({
@@ -99,9 +99,6 @@ def _get_ga4_access_token_for_property(profile_id: str, key_path: Optional[str] 
         profile_sa = os.path.join(settings.TOKENS_DIR, "profiles", profile_id, "service_account.json")
         if os.path.exists(profile_sa):
             sa_path = profile_sa
-
-    if not sa_path and settings.GCP_SERVICE_ACCOUNT_PATH and os.path.exists(settings.GCP_SERVICE_ACCOUNT_PATH):
-        sa_path = settings.GCP_SERVICE_ACCOUNT_PATH
 
     if sa_path and os.path.exists(sa_path):
         try:

@@ -14,14 +14,7 @@ class Settings(BaseSettings):
     SPOTIFY_CLIENT_SECRET: str = "mock_spotify_client_secret"
     SPOTIFY_REDIRECT_URI: str = "http://127.0.0.1:8000/spotify/callback"
     
-    STOCK_API_KEY: str = "mock_stock_api_key"
     STOCK_WATCHLIST: str = "CPALL.BK,BTC-USD,GC=F"
-    
-    GCP_SERVICE_ACCOUNT_PATH: Optional[str] = None
-    GCP_BILLING_PROJECT_IDS: str = "auradeck-dev,client-prod"
-    
-    GA4_PROPERTY_ID: str = "mock_property_id"
-    GSC_SITE_URL: str = "https://mocksite.com"
     
     # Cache and local file storage paths
     TOKENS_DIR: str = "./tokens"

@@ -34,7 +34,7 @@ def get_google_sa_credentials(profile_id: str):
             
     # Global fallback
     if not sa_path:
-        sa_path = settings.GCP_SERVICE_ACCOUNT_PATH or "./keys/gcp-sa.json"
+        sa_path = "./keys/gcp-sa.json"
         
     if not os.path.exists(sa_path):
         logger.debug(f"Google Service Account key not found for profile {profile_id}. Running in demo/simulation mode.")
@@ -65,7 +65,7 @@ async def get_ga4_active_users(profile_id: str, creds) -> int:
     
     from app.services.google_auth import load_profile_settings
     prof_settings = load_profile_settings(profile_id)
-    ga_prop_id = prof_settings.get("ga_property_id") or settings.GA4_PROPERTY_ID
+    ga_prop_id = prof_settings.get("ga_property_id")
 
     if not creds or ga_prop_id == "mock_property_id" or not ga_prop_id:
         # Dynamic fluctuation simulation to make UI feel alive and premium
