@@ -666,6 +666,13 @@ async def callback_google(code: str, state: str = "default"):
         res = await exchange_google_code_for_login(code)
         if res:
             profile_id = res["profile_id"]
+            # Trigger immediate Calendar & Tasks sync in background so ESP32 updates right away
+            scheduler.add_job(
+                func=trigger_calendar_polling,
+                kwargs={"target_profile_id": profile_id, "force": True},
+                id=f"post_login_cal_{profile_id}_{int(time.time())}",
+                replace_existing=True,
+            )
             response = RedirectResponse(url="/")
             # Expire in 30 days
             response.set_cookie(key="active_profile_id", value=profile_id, max_age=30 * 24 * 3600, path="/")
@@ -676,6 +683,12 @@ async def callback_google(code: str, state: str = "default"):
         tokens = await exchange_google_code(state, code)
         if tokens:
             logger.info(f"Successfully completed Google OAuth2 authentication flow for profile {state}.")
+            scheduler.add_job(
+                func=trigger_calendar_polling,
+                kwargs={"target_profile_id": state, "force": True},
+                id=f"post_oauth_cal_{state}_{int(time.time())}",
+                replace_existing=True,
+            )
             return RedirectResponse(url="/?google=success")
         else:
             raise HTTPException(status_code=400, detail="Google authentication failed.")

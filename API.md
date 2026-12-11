@@ -80,7 +80,7 @@ Updates configuration settings for a profile. Triggers instant calendar/tasks MQ
 
 #### `GET /api/profiles/{profile_id}/google-calendars`
 Lists all non-hidden Google Calendars (Primary, Shared, Subscribed) accessible via the profile's OAuth token.
-*   **Background Sync & OAuth Resilience:** `get_google_calendar_and_tasks()` tracks independent `calendar_ok` and `todos_ok` flags, reloads/refreshes tokens on 401 for both Calendar and Tasks, and skips publishing retained MQTT updates when an API call or token refresh fails so last-known-good data stays on the ESP32. Re-authentication preserves an existing `refresh_token` if omitted by Google; if `refresh_google_token()` receives `400 invalid_grant`, check that the Google Cloud OAuth Consent Screen is published to **Production** (apps in **Testing** mode expire refresh tokens every 7 days).
+*   **Background Sync & OAuth Resilience:** `get_google_calendar_and_tasks()` tracks independent `calendar_ok` and `todos_ok` flags, reloads/refreshes tokens on 401 for both Calendar and Tasks, and skips publishing retained MQTT updates when an API call or token refresh fails so last-known-good data stays on the ESP32. Re-authentication via `/callback/google` preserves an existing `refresh_token` if omitted by Google and immediately schedules a forced Calendar/Tasks sync so the ESP32 updates without waiting for the 15-minute polling interval; if `refresh_google_token()` receives `400 invalid_grant`, check that the Google Cloud OAuth Consent Screen is published to **Production** (apps in **Testing** mode expire refresh tokens every 7 days).
 *   **Response (`200 OK`):**
     ```json
     [
