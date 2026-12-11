@@ -390,17 +390,21 @@ def trigger_calendar_polling(target_profile_id: Optional[str] = None, force: boo
                 mgr = ProfileTokenManager(pid, "Google")
                 if mgr.has_credentials():
                     data = run_async_safe(get_google_calendar_and_tasks(pid))
-                    
-                    # Publish to all devices paired to this profile
-                    for mac, m_data in mappings.items():
-                        if m_data.get("profile_id") == pid:
-                            mqtt_service.publish(f"auradeck/device/{mac}/calendar", data.get("calendar", {}))
-                            mqtt_service.publish(f"auradeck/device/{mac}/todos", data.get("todos", []))
-                    
-                    if pid == "default":
-                        mqtt_service.publish("auradeck/calendar", data.get("calendar", {}))
-                        mqtt_service.publish("auradeck/todos", data.get("todos", []))
-                    logger.info(f"📅 [Calendar/Tasks] Polled profile '{pid}' (interval: {intervals.get('tasks_calendar_mins')}m)")
+                    cal_ok = data.get("calendar_ok", True)
+                    todos_ok = data.get("todos_ok", True)
+
+                    if cal_ok:
+                        _publish_profile_service_payload("calendar", pid, data.get("calendar", {}), mappings)
+                    else:
+                        logger.warning(f"⚠️ [Calendar] Poll failed for profile '{pid}' — skipping MQTT publish to preserve retained data.")
+
+                    if todos_ok:
+                        _publish_profile_service_payload("todos", pid, data.get("todos", []), mappings)
+                    else:
+                        logger.warning(f"⚠️ [Tasks] Poll failed for profile '{pid}' — skipping MQTT publish to preserve retained data.")
+
+                    if cal_ok or todos_ok:
+                        logger.info(f"📅 [Calendar/Tasks] Polled profile '{pid}' (cal_ok={cal_ok}, todos_ok={todos_ok}, interval: {intervals.get('tasks_calendar_mins')}m)")
     except Exception as e:
         logger.error(f"Error in background Calendar/Tasks poller: {e}")
 
@@ -1478,8 +1482,12 @@ async def api_manual_sync(service: str, active_profile_id: Optional[str] = Cooki
         if m_data.get("profile_id") == pid:
             if service == "calendar":
                 mqtt_service.publish(f"auradeck/device/{mac}/calendar", data)
+                if res.get("todos_ok", True):
+                    mqtt_service.publish(f"auradeck/device/{mac}/todos", res.get("todos", []))
             elif service == "todos":
                 mqtt_service.publish(f"auradeck/device/{mac}/todos", data)
+                if res.get("calendar_ok", True):
+                    mqtt_service.publish(f"auradeck/device/{mac}/calendar", res.get("calendar", {}))
             else:
                 mqtt_service.publish(f"auradeck/device/{mac}/{service}", data)
                 

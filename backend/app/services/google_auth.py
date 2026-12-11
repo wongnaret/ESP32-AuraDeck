@@ -259,8 +259,12 @@ async def exchange_google_code_for_login(code: str) -> Optional[Dict[str, Any]]:
                 with open(settings_path, "w", encoding="utf-8") as f:
                     json.dump({"profile_name": prof_name}, f, indent=2, ensure_ascii=False)
             
-            # Save Google tokens inside profile folder
+            # Save Google tokens inside profile folder (preserve existing refresh_token if omitted on re-login)
             mgr = ProfileTokenManager(profile_id, "Google")
+            if "refresh_token" not in token_data:
+                existing = mgr.load_tokens()
+                if existing and "refresh_token" in existing:
+                    token_data["refresh_token"] = existing["refresh_token"]
             mgr.save_tokens(token_data)
             
             return {
@@ -295,6 +299,10 @@ async def exchange_google_code(profile_id: str, code: str) -> Optional[Dict[str,
             if response.status_code == 200:
                 token_data = response.json()
                 mgr = ProfileTokenManager(profile_id, "Google")
+                if "refresh_token" not in token_data:
+                    existing = mgr.load_tokens()
+                    if existing and "refresh_token" in existing:
+                        token_data["refresh_token"] = existing["refresh_token"]
                 mgr.save_tokens(token_data)
                 return token_data
             else:
@@ -334,7 +342,14 @@ async def refresh_google_token(profile_id: str) -> Optional[str]:
                 mgr.save_tokens(new_data)
                 return new_data["access_token"]
             else:
-                logger.error(f"Google token refresh failed for profile {profile_id}: {response.status_code} - {response.text}")
+                if response.status_code == 400 and "invalid_grant" in response.text:
+                    logger.error(
+                        f"Google refresh token expired/revoked (invalid_grant) for profile {profile_id}. "
+                        "If your Google Cloud OAuth Consent Screen is in 'Testing' mode, refresh tokens expire every 7 days — "
+                        "publish the app to 'Production' or re-authenticate in the AuraDeck dashboard."
+                    )
+                else:
+                    logger.error(f"Google token refresh failed for profile {profile_id}: {response.status_code} - {response.text}")
                 return None
         except Exception as e:
             logger.error(f"Error during Google token refresh for profile {profile_id}: {e}")

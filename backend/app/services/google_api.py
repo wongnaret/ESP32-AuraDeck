@@ -211,7 +211,9 @@ async def get_google_calendar_and_tasks(profile_id: str) -> Dict[str, Any]:
             "month_days_with_events": [],
             "events": []
         },
-        "todos": []
+        "todos": [],
+        "calendar_ok": False,
+        "todos_ok": False,
     }
 
     mgr = ProfileTokenManager(profile_id, "Google")
@@ -236,8 +238,10 @@ async def get_google_calendar_and_tasks(profile_id: str) -> Dict[str, Any]:
             active_calendars = ["primary"]
 
         calendar_payload = fallback_state["calendar"]
+        calendar_ok = True  # True if user intentionally deselected all calendars
 
         if active_calendars:
+            calendar_ok = False
             # Start of today in local timezone through end of next month
             time_min = now_local.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
 
@@ -286,15 +290,21 @@ async def get_google_calendar_and_tasks(profile_id: str) -> Dict[str, Any]:
                 ]
 
             all_cal_items: List[Dict[str, Any]] = []
+            cal_success_count = 0
             for cid, resp in raw_results:
                 if resp is None:
                     continue
                 if resp.status_code == 200:
+                    cal_success_count += 1
                     all_cal_items.extend(resp.json().get("items", []))
                 else:
                     logger.warning(f"Google Calendar API for '{cid}' returned status {resp.status_code} (profile {profile_id})")
 
-            calendar_payload = parse_calendar_items(all_cal_items, today_local, max_events=15)
+            if cal_success_count > 0:
+                calendar_ok = True
+                calendar_payload = parse_calendar_items(all_cal_items, today_local, max_events=15)
+            else:
+                logger.warning(f"All Google Calendar requests failed for profile {profile_id}; marking calendar_ok=False.")
 
         # --- 2. Fetch Tasks (from multiple selected lists) ---
         tasks_list = []
@@ -309,7 +319,13 @@ async def get_google_calendar_and_tasks(profile_id: str) -> Dict[str, Any]:
         list_title_map = {l["id"]: l["title"] for l in available_lists}
         list_title_map["@default"] = "Tasks"
 
-        async def fetch_tasks_from_list(list_id: str, list_title: str) -> List[Dict[str, Any]]:
+        # Reload access_token in case get_google_task_lists() just refreshed it on disk
+        refreshed_tokens = mgr.load_tokens()
+        if refreshed_tokens and "access_token" in refreshed_tokens:
+            access_token = refreshed_tokens["access_token"]
+
+        async def fetch_tasks_from_list(list_id: str, list_title: str) -> tuple[bool, List[Dict[str, Any]]]:
+            nonlocal access_token
             url = f"https://tasks.googleapis.com/tasks/v1/lists/{list_id}/tasks"
             params = {
                 "showCompleted": "false",
@@ -317,6 +333,12 @@ async def get_google_calendar_and_tasks(profile_id: str) -> Dict[str, Any]:
             }
             try:
                 res = await make_request(url, params, access_token)
+                if res.status_code == 401:
+                    logger.info(f"Google access token expired during Tasks fetch for profile {profile_id}. Attempting token refresh...")
+                    new_tok = await refresh_google_token(profile_id)
+                    if new_tok:
+                        access_token = new_tok
+                        res = await make_request(url, params, access_token)
                 if res.status_code == 200:
                     data = res.json()
                     t_items = data.get("items", [])
@@ -331,13 +353,13 @@ async def get_google_calendar_and_tasks(profile_id: str) -> Dict[str, Any]:
                                 "title": display_title,
                                 "completed": False
                             })
-                    return results
+                    return True, results
                 else:
                     logger.warning(f"Failed to fetch tasks from list {list_id} for profile {profile_id}: {res.status_code}")
-                    return []
+                    return False, []
             except Exception as e:
                 logger.error(f"Error fetching tasks from list {list_id} for profile {profile_id}: {e}")
-                return []
+                return False, []
 
         # Run all task fetches in parallel
         tasks_queries = [
@@ -346,12 +368,21 @@ async def get_google_calendar_and_tasks(profile_id: str) -> Dict[str, Any]:
         ]
         
         results_lists = await asyncio.gather(*tasks_queries)
-        for rlist in results_lists:
-            tasks_list.extend(rlist)
+        todos_success_count = 0
+        for ok, rlist in results_lists:
+            if ok:
+                todos_success_count += 1
+                tasks_list.extend(rlist)
+
+        todos_ok = (len(active_lists) == 0) or (todos_success_count > 0)
+        if not todos_ok:
+            logger.warning(f"All Google Tasks requests failed for profile {profile_id}; marking todos_ok=False.")
 
         return {
             "calendar": calendar_payload,
-            "todos": tasks_list[:8] # limit to 8 total aggregated tasks
+            "todos": tasks_list[:8], # limit to 8 total aggregated tasks
+            "calendar_ok": calendar_ok,
+            "todos_ok": todos_ok,
         }
 
     except httpx.RequestError as e:
