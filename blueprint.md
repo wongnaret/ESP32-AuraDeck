@@ -202,7 +202,7 @@ This project is an ambient, low-power, reflective desk dashboard based on the **
     * **Month-End Forecast:** Linear run-rate estimate (`Est. End: 12.44 THB`).
     * **Top 4 Services Breakdown:** Net percentage per service after signed credit offset, each paired with a `10x10` 1-bit monochrome texture legend swatch (`Solid Black` → `50% Checkerboard` → `45° Diagonal Hatch` → `25% Stipple Dots`) matching the stacked bar chart. Unused slots are cleared and hidden when a project has fewer than 4 services.
   * **Right Zone (188px):**
-    * **10-Day Stacked Daily Spend Bar Chart:** Rendered on a dynamically allocated `174x150` `lv_canvas` (freed on page exit) with stacked per-service segments (`daily_costs[].s`: Top 1..4 + Hollow White `Other`), crisp 1px borders, Pacific-aligned date labels, adaptive decimal `Max:` label (`Max: 1.45`), and flush baseline for zero-cost days.
+    * **10-Day Stacked Daily Spend Bar Chart:** Rendered on a dynamically allocated `150x150` `lv_canvas` (freed on page exit) with an L-shaped Y/X axis, right-aligned `Max / Mid / 0` Y-axis scale labels, subtle dotted horizontal 50%/100% guide lines, stacked per-service segments (`daily_costs[].s`: Top 1..4 + Hollow White `Other`), crisp 1px borders, centered Pacific-aligned date labels, and adaptive decimal `Max:` header.
 
 ---
 
