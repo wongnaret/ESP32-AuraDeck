@@ -193,16 +193,16 @@ This project is an ambient, low-power, reflective desk dashboard based on the **
 ---
 
 ### Page 7: GCP Multi-Project Cloud Billing & Daily Forecast
-* **Purpose:** Multi-tenant Google Cloud spend tracker, month-end forecast, top service cost breakdown, and daily spend bar chart.
-* **Navigation:** Supports multiple configured GCP projects with auto-cycling every 15s or manual switching.
+* **Purpose:** Full Billing Account overview (`All Billing`) plus per-project breakdown sub-pages, month-end linear forecast, top 4 services breakdown (net of Free Tier/promotional credits), and 10-day daily spend bar chart aligned to Google Cloud Billing's canonical `America/Los_Angeles` timezone & `invoice.month`.
+* **Navigation:** Page 1 (`GCP [1/N]: All Billing`) displays the complete billing account total; pressing `BOOT` (GPIO0) cycles through individual projects inside the billing account sorted by MTD spend descending (`GCP [2/N]: TrailHub`, etc.).
 * **Layout Structure (Dual-Zone):**
-  * **Top Status Header:** Project Title and pagination index (`GCP [1/2]: AuraDeck Prod`) with click-to-switch indicator.
+  * **Top Status Header:** Scope/Project Title with ellipsis truncation and pagination index (`GCP [1/3]: All Billing`) plus dynamic `BOOT: Next` hint when multiple pages exist.
   * **Left Zone (180px):**
-    * **Month-to-Date Spend:** Prominent MTD amount with native project currency (`฿14,250 MTD` or `$12.50 MTD`).
-    * **Month-End Forecast:** Estimated total spend by end of month (`Est. End: ฿18,500`).
-    * **Top 4 Services Breakdown:** Percentage and cost per service (e.g. `1. Compute Engine: 45%`, `2. BigQuery & AI: 25%`, etc.).
+    * **Month-to-Date Spend:** Prominent MTD amount with native currency, showing 2 decimals for amounts `< 100` (e.g. `5.62 THB` or `$12.50 MTD`) and whole units for `>= 100`.
+    * **Month-End Forecast:** Linear run-rate estimate (`Est. End: 12.44 THB`).
+    * **Top 4 Services Breakdown:** Net percentage per service after signed credit offset (clearing unused slots when a project has fewer than 4 services).
   * **Right Zone (188px):**
-    * **10-Day Daily Spend Bar Chart:** High-contrast 10-bar chart with daily date labels (`11` to `20`) and dynamic Max scaling marker.
+    * **10-Day Daily Spend Bar Chart:** High-contrast 10-bar chart with Pacific-aligned date labels, adaptive decimal `Max:` label (`Max: 1.45`), and flush 1px baseline markers for zero-cost days.
 
 ---
 

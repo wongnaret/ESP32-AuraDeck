@@ -17,6 +17,7 @@ if REPO_ROOT not in sys.path:
 from app.services.gcp_billing import (
     _parse_bigquery_billing_rows,
     _compile_project_billing_from_records,
+    _compile_billing_account_and_projects,
     _generate_fallback_project
 )
 
@@ -101,6 +102,123 @@ class TestGcpBillingService(unittest.TestCase):
         self.assertEqual(len(result["service_breakdown"]), 2)
         self.assertEqual(result["service_breakdown"][0]["service"], "Generative Language API")
         self.assertEqual(result["service_breakdown"][0]["cost"], 30.0)
+
+    def test_cross_day_credits_offset_service_spend(self):
+        """Free Tier / promotional credits landing on a separate day must offset positive usage."""
+        fixed_now = datetime(2026, 12, 14, 12, 0, 0)
+        records = [
+            {
+                "usage_date": "2026-12-10",
+                "invoice_month": "202612",
+                "service_name": "Cloud Run",
+                "currency": "THB",
+                "gross_cost": 47.45,
+                "credits": 0.0,
+                "net_cost": 47.45,
+            },
+            {
+                "usage_date": "2026-12-11",
+                "invoice_month": "202612",
+                "service_name": "Cloud Run",
+                "currency": "THB",
+                "gross_cost": 0.0,
+                "credits": -47.39,
+                "net_cost": -47.39,
+            },
+            {
+                "usage_date": "2026-12-11",
+                "invoice_month": "202612",
+                "service_name": "Gemini API",
+                "currency": "THB",
+                "gross_cost": 2.03,
+                "credits": 0.0,
+                "net_cost": 2.03,
+            },
+            {
+                "usage_date": "2026-12-11",
+                "invoice_month": "202612",
+                "service_name": "Cloud Interconnect",
+                "currency": "THB",
+                "gross_cost": 2.90,
+                "credits": 0.0,
+                "net_cost": 2.90,
+            },
+        ]
+        result = _compile_project_billing_from_records(
+            "trailhub-main", "TrailHub", records, default_currency="THB", now=fixed_now
+        )
+        self.assertEqual(result["cost_mtd"], 4.99)
+        self.assertEqual(result["service_breakdown"][0]["service"], "Cloud Interconnect")
+        self.assertEqual(result["service_breakdown"][1]["service"], "Gemini API")
+        self.assertEqual(result["service_breakdown"][2]["service"], "Cloud Run")
+        self.assertEqual(result["service_breakdown"][2]["cost"], 0.06)
+
+    def test_compile_billing_account_and_projects_subpages(self):
+        """Page 1 must be full 'All Billing' followed by per-project sub-pages sorted by spend."""
+        fixed_now = datetime(2026, 12, 14, 12, 0, 0)
+        records = [
+            {
+                "usage_date": "2026-12-11",
+                "invoice_month": "202612",
+                "billing_project_id": "trailhub-main",
+                "billing_project_name": "TrailHub",
+                "service_name": "Gemini API",
+                "currency": "THB",
+                "gross_cost": 5.15,
+                "credits": 0.0,
+                "net_cost": 5.15,
+            },
+            {
+                "usage_date": "2026-12-12",
+                "invoice_month": "202612",
+                "billing_project_id": "net-shared-vpc",
+                "billing_project_name": "Network VPC",
+                "service_name": "Cloud Interconnect",
+                "currency": "THB",
+                "gross_cost": 0.47,
+                "credits": 0.0,
+                "net_cost": 0.47,
+            },
+            {
+                "usage_date": "2026-12-12",
+                "invoice_month": "202612",
+                "billing_project_id": "dormant-proj",
+                "billing_project_name": "Dormant",
+                "service_name": "Cloud Storage",
+                "currency": "THB",
+                "gross_cost": 0.0,
+                "credits": 0.0,
+                "net_cost": 0.0,
+            },
+            # Previous month row (within 10-day window if early month, excluded from Dec MTD)
+            {
+                "usage_date": "2026-11-30",
+                "invoice_month": "202611",
+                "billing_project_id": "trailhub-main",
+                "billing_project_name": "TrailHub",
+                "service_name": "Cloud Run",
+                "currency": "THB",
+                "gross_cost": 99.0,
+                "credits": 0.0,
+                "net_cost": 99.0,
+            },
+        ]
+        pages = _compile_billing_account_and_projects(
+            "trailhub-main", "TrailHub", records, default_currency="THB", now=fixed_now
+        )
+        # Should include: [All Billing, TrailHub, Network VPC] (dormant-proj filtered out)
+        self.assertEqual(len(pages), 3)
+        self.assertEqual(pages[0]["project_name"], "All Billing")
+        self.assertEqual(pages[0]["scope"], "billing_account")
+        self.assertEqual(pages[0]["cost_mtd"], 5.62)
+
+        self.assertEqual(pages[1]["project_id"], "trailhub-main")
+        self.assertEqual(pages[1]["project_name"], "TrailHub")
+        self.assertEqual(pages[1]["cost_mtd"], 5.15)
+
+        self.assertEqual(pages[2]["project_id"], "net-shared-vpc")
+        self.assertEqual(pages[2]["project_name"], "Network VPC")
+        self.assertEqual(pages[2]["cost_mtd"], 0.47)
 
     def test_fallback_project_structure(self):
         fb = _generate_fallback_project("test-proj", "Test Project", currency="USD")

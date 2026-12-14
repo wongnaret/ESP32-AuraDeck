@@ -2,8 +2,9 @@ import os
 import json
 import logging
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 
 from app.config import settings
@@ -12,6 +13,14 @@ logger = logging.getLogger("gcp_billing_service")
 
 # Simulated state per project to provide consistent fallback metrics (Rule 3)
 _simulated_project_costs: Dict[str, Dict[str, Any]] = {}
+
+
+def _now_billing_tz() -> datetime:
+    """Returns current timestamp in US Pacific Time (GCP Cloud Billing canonical timezone)."""
+    try:
+        return datetime.now(ZoneInfo("America/Los_Angeles"))
+    except ZoneInfoNotFoundError:
+        return datetime.now(timezone(timedelta(hours=-8)))
 
 
 def _get_configured_projects(profile_id: str) -> List[Dict[str, Any]]:
@@ -102,10 +111,17 @@ def _compile_project_billing_from_records(
     project_id: str,
     project_name: str,
     records: List[Dict[str, Any]],
-    default_currency: str = "THB"
+    default_currency: str = "THB",
+    now: Optional[datetime] = None,
+    scope: str = "project",
 ) -> Dict[str, Any]:
-    """Compiles parsed BigQuery records into unified AuraDeck billing telemetry."""
-    now = datetime.now()
+    """Compiles parsed BigQuery records into unified AuraDeck billing telemetry.
+
+    Net cost is accumulated with full signed precision (including negative Free Tier /
+    promotional credits that may land on different rows or days) and clamped only AFTER
+    summing so service breakdowns and daily bars match Google Cloud Billing Console.
+    """
+    now = now or _now_billing_tz()
     day_of_month = max(1, now.day)
     if now.month in [1, 3, 5, 7, 8, 10, 12]:
         total_days = 31
@@ -115,6 +131,7 @@ def _compile_project_billing_from_records(
         total_days = 30
 
     first_day_str = now.strftime("%Y-%m-01")
+    current_invoice_month = now.strftime("%Y%m")
     currency = default_currency
 
     mtd_gross = 0.0
@@ -122,11 +139,12 @@ def _compile_project_billing_from_records(
     mtd_net = 0.0
     services_spend: Dict[str, float] = {}
 
-    # Map daily costs by YYYY-MM-DD
+    # Map daily costs by YYYY-MM-DD (signed sum; clamped after aggregation)
     daily_map: Dict[str, float] = {}
 
     for rec in records:
         rec_date = str(rec.get("usage_date", ""))
+        rec_inv_month = rec.get("invoice_month")
         rec_curr = rec.get("currency")
         if rec_curr:
             currency = rec_curr
@@ -136,48 +154,60 @@ def _compile_project_billing_from_records(
         cred = float(rec.get("credits", 0.0))
         svc = rec.get("service_name") or "Other Services"
 
-        # Month-to-date aggregation
-        if rec_date >= first_day_str:
+        # Month-to-date aggregation: prefer canonical GCP invoice.month when present
+        is_current_month = (
+            str(rec_inv_month) == current_invoice_month
+            if rec_inv_month
+            else (rec_date >= first_day_str)
+        )
+        if is_current_month:
             mtd_gross += gross
             mtd_credits += abs(cred)
             mtd_net += net
-            services_spend[svc] = services_spend.get(svc, 0.0) + max(0.0, net)
+            services_spend[svc] = services_spend.get(svc, 0.0) + net
 
-        # Daily spend map
-        daily_map[rec_date] = daily_map.get(rec_date, 0.0) + max(0.0, net)
+        # Daily spend map (keep signed sum so same-day credits properly offset usage)
+        daily_map[rec_date] = daily_map.get(rec_date, 0.0) + net
 
     mtd_net = round(max(0.0, mtd_net), 2)
     mtd_gross = round(max(0.0, mtd_gross), 2)
     mtd_credits = round(max(0.0, mtd_credits), 2)
 
-    # Forecast calculation
+    # Forecast calculation (linear run-rate for current month)
     daily_avg = mtd_net / day_of_month if day_of_month > 0 else 0.0
     forecast = round(daily_avg * total_days, 2)
     forecast = max(mtd_net, forecast)
 
-    # Top 4 Services breakdown
-    sorted_services = sorted(services_spend.items(), key=lambda x: x[1], reverse=True)
-    total_service_spend = sum(services_spend.values()) if services_spend else 1.0
+    # Top 4 Services breakdown (clamp AFTER full signed aggregation)
+    positive_services = {
+        svc_name: round(cost, 2)
+        for svc_name, cost in services_spend.items()
+        if round(cost, 2) > 0.0
+    }
+    sorted_services = sorted(positive_services.items(), key=lambda x: x[1], reverse=True)
+    total_service_spend = sum(positive_services.values()) if positive_services else 0.0
     service_breakdown = []
     for svc_name, cost in sorted_services[:4]:
         pct = int(round((cost / total_service_spend) * 100)) if total_service_spend > 0 else 0
         service_breakdown.append({
             "service": svc_name,
-            "cost": round(cost, 2),
+            "cost": cost,
             "pct": pct
         })
 
-    # Fill default services if less than 4
     if not service_breakdown:
-        service_breakdown.append({"service": "All Cloud Services", "cost": mtd_net, "pct": 100})
+        if mtd_net > 0:
+            service_breakdown.append({"service": "All Cloud Services", "cost": mtd_net, "pct": 100})
+        else:
+            service_breakdown.append({"service": "No billable usage", "cost": 0.0, "pct": 0})
 
-    # 10-day daily costs array
+    # 10-day daily costs array (aligned to GCP Billing Pacific date)
     daily_costs = []
     for i in range(9, -1, -1):
         target_dt = now - timedelta(days=i)
         d_key = target_dt.strftime("%Y-%m-%d")
         d_label = target_dt.strftime("%d/%m")
-        d_cost = round(daily_map.get(d_key, 0.0), 2)
+        d_cost = round(max(0.0, daily_map.get(d_key, 0.0)), 2)
         daily_costs.append({
             "date": d_label,
             "cost": d_cost
@@ -186,6 +216,7 @@ def _compile_project_billing_from_records(
     return {
         "project_id": project_id,
         "project_name": project_name,
+        "scope": scope,
         "currency": currency,
         "cost_mtd": mtd_net,
         "gross_cost_mtd": mtd_gross,
@@ -200,16 +231,76 @@ def _compile_project_billing_from_records(
     }
 
 
+def _compile_billing_account_and_projects(
+    host_project_id: str,
+    host_project_name: str,
+    records: List[Dict[str, Any]],
+    default_currency: str = "THB",
+    max_sub_projects: int = 5,
+    now: Optional[datetime] = None,
+) -> List[Dict[str, Any]]:
+    """Builds Page 1 (full Billing Account total) followed by per-project sub-pages."""
+    now = now or _now_billing_tz()
+
+    # Page 1: Full Billing Account summary (all projects + account-level charges)
+    overview = _compile_project_billing_from_records(
+        project_id=f"{host_project_id}:all",
+        project_name="All Billing",
+        records=records,
+        default_currency=default_currency,
+        now=now,
+        scope="billing_account",
+    )
+
+    # Group rows by billing_project_id for per-project sub-pages
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    project_names: Dict[str, str] = {}
+    for rec in records:
+        bp_id = rec.get("billing_project_id") or "_unallocated_"
+        grouped.setdefault(bp_id, []).append(rec)
+        if bp_id not in project_names:
+            if bp_id == "_unallocated_":
+                project_names[bp_id] = "Account-level"
+            elif bp_id == host_project_id and host_project_name and host_project_name != host_project_id:
+                project_names[bp_id] = host_project_name
+            else:
+                project_names[bp_id] = rec.get("billing_project_name") or bp_id
+
+    sub_pages: List[Dict[str, Any]] = []
+    for bp_id, bp_records in grouped.items():
+        compiled = _compile_project_billing_from_records(
+            project_id=bp_id,
+            project_name=project_names.get(bp_id, bp_id),
+            records=bp_records,
+            default_currency=default_currency,
+            now=now,
+            scope="account_level" if bp_id == "_unallocated_" else "project",
+        )
+        has_activity = compiled["cost_mtd"] > 0.0 or any(d["cost"] > 0.0 for d in compiled["daily_costs"])
+        if has_activity or bp_id == host_project_id:
+            sub_pages.append(compiled)
+
+    # Sort sub-pages by MTD spend descending (then 10-day total spend descending)
+    sub_pages.sort(
+        key=lambda p: (p["cost_mtd"], sum(d["cost"] for d in p["daily_costs"])),
+        reverse=True,
+    )
+
+    return [overview] + sub_pages[:max_sub_projects]
+
+
 async def _fetch_bigquery_billing(
     project_id: str,
     project_name: str,
     key_path: str,
     default_currency: str = "THB",
-    timeout: float = 8.0
-) -> Optional[Dict[str, Any]]:
+    timeout: float = 8.0,
+    seen_tables: Optional[set] = None,
+) -> Optional[List[Dict[str, Any]]]:
     """
-    Attempts to discover and query the BigQuery billing export table.
-    Returns real telemetry dict if found, or None if the table is not yet created.
+    Attempts to discover and query the BigQuery billing export table across the entire
+    billing account, returning Page 1 (All Billing) plus per-project sub-pages.
+    Returns None if the table is not yet created or query fails.
     """
     try:
         from google.oauth2 import service_account
@@ -249,20 +340,28 @@ async def _fetch_bigquery_billing(
                 logger.debug(f"BigQuery billing export table not yet created in project '{project_id}'")
                 return None
 
-            # 2. Query billing data
+            table_fqn = f"{project_id}.{found_dataset}.{found_table}"
+            if seen_tables is not None:
+                if table_fqn in seen_tables:
+                    return []
+                seen_tables.add(table_fqn)
+
+            # 2. Query full Billing Account data (all projects + account-level) in GCP Billing PST timezone
             query_sql = f"""
             SELECT
-                DATE(usage_start_time, 'Asia/Bangkok') AS usage_date,
+                DATE(usage_start_time, 'America/Los_Angeles') AS usage_date,
+                invoice.month AS invoice_month,
+                IFNULL(project.id, '_unallocated_') AS billing_project_id,
+                IFNULL(project.name, IFNULL(project.id, 'Account-level')) AS billing_project_name,
                 IFNULL(service.description, 'Other Services') AS service_name,
                 currency,
-                ROUND(SUM(cost), 2) AS gross_cost,
-                ROUND(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS credits,
-                ROUND(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS net_cost
-            FROM `{project_id}.{found_dataset}.{found_table}`
-            WHERE (project.id = '{project_id}' OR project.id IS NULL)
-              AND (usage_start_time >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)
-                   OR usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 10 DAY))
-            GROUP BY 1, 2, 3
+                SUM(cost) AS gross_cost,
+                SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS credits,
+                SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS net_cost
+            FROM `{table_fqn}`
+            WHERE invoice.month = FORMAT_DATE('%Y%m', CURRENT_DATE('America/Los_Angeles'))
+               OR DATE(usage_start_time, 'America/Los_Angeles') >= DATE_SUB(CURRENT_DATE('America/Los_Angeles'), INTERVAL 10 DAY)
+            GROUP BY 1, 2, 3, 4, 5, 6
             ORDER BY usage_date ASC
             """
             queries_url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{project_id}/queries"
@@ -276,11 +375,11 @@ async def _fetch_bigquery_billing(
                 q_json = q_resp.json()
                 records = _parse_bigquery_billing_rows(q_json)
                 logger.info(f"✅ Successfully queried {len(records)} live billing records from BigQuery table '{found_table}'")
-                return _compile_project_billing_from_records(
-                    project_id=project_id,
-                    project_name=project_name,
+                return _compile_billing_account_and_projects(
+                    host_project_id=project_id,
+                    host_project_name=project_name,
                     records=records,
-                    default_currency=default_currency
+                    default_currency=default_currency,
                 )
             else:
                 logger.warning(f"BigQuery query failed ({q_resp.status_code}): {q_resp.text}")
@@ -362,25 +461,27 @@ async def get_gcp_multi_project_billing(profile_id: str = "default") -> Dict[str
         ]
     else:
         projects_data = []
+        seen_tables: set = set()
         for p in configured:
             p_id = p["project_id"]
             p_name = p["project_name"]
             curr = p.get("currency", "THB")
             key_path = p.get("key_path", "")
 
-            # 1. Try querying live BigQuery export
-            live_data = None
+            # 1. Try querying live BigQuery export (returns All Billing + per-project sub-pages)
+            live_pages = None
             if key_path and os.path.exists(key_path):
-                live_data = await _fetch_bigquery_billing(
+                live_pages = await _fetch_bigquery_billing(
                     project_id=p_id,
                     project_name=p_name,
                     key_path=key_path,
-                    default_currency=curr
+                    default_currency=curr,
+                    seen_tables=seen_tables,
                 )
 
             # 2. If BigQuery table is live, use real data; otherwise graceful fallback
-            if live_data:
-                projects_data.append(live_data)
+            if live_pages is not None:
+                projects_data.extend(live_pages)
             else:
                 base = 217.0 if curr == "THB" else 15.0
                 p_billing = _generate_fallback_project(p_id, p_name, currency=curr, base_mtd=base)

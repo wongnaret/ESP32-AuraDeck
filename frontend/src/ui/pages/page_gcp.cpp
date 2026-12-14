@@ -50,13 +50,15 @@ void create_page_gcp(lv_obj_t* parent) {
     s_projectTitleLabel = lv_label_create(parent);
     lv_obj_set_style_text_font(s_projectTitleLabel, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(s_projectTitleLabel, lv_color_black(), 0);
+    lv_obj_set_width(s_projectTitleLabel, 250);
+    lv_label_set_long_mode(s_projectTitleLabel, LV_LABEL_LONG_DOT);
     lv_obj_align(s_projectTitleLabel, LV_ALIGN_TOP_LEFT, 14, 6);
     lv_label_set_text(s_projectTitleLabel, "GCP [1/1]: AuraDeck Prod");
 
     s_switchHintLabel = lv_label_create(parent);
     lv_obj_set_style_text_font(s_switchHintLabel, &lv_font_montserrat_12, 0);
     lv_obj_align(s_switchHintLabel, LV_ALIGN_TOP_RIGHT, -14, 8);
-    lv_label_set_text(s_switchHintLabel, "Click to Switch Project");
+    lv_label_set_text(s_switchHintLabel, "BOOT: Switch");
 
     // ==========================================
     // Left Zone: Spend Summary & Top Services (180x216)
@@ -194,18 +196,23 @@ static void render_current_project() {
     float mtdCost = proj["cost_mtd"] | 0.0f;
     float forecast = proj["forecast_end_of_month"] | 0.0f;
 
-    // 1. Update Title Header
+    // 1. Update Title Header & Switch Hint
     if (s_projectTitleLabel) {
         char tBuf[64];
         snprintf(tBuf, sizeof(tBuf), "GCP [%d/%d]: %s", s_activeProjectIdx + 1, (int)projects.size(), pName);
         lv_label_set_text(s_projectTitleLabel, tBuf);
     }
+    if (s_switchHintLabel) {
+        lv_label_set_text(s_switchHintLabel, (projects.size() > 1) ? "BOOT: Next" : "");
+    }
 
-    // 2. MTD Cost & Forecast
+    // 2. MTD Cost & Forecast (preserve 2 decimals for small amounts < 100)
     if (s_mtdCostLabel) {
         char cBuf[32];
         if (strcmp(curr, "USD") == 0) {
             snprintf(cBuf, sizeof(cBuf), "$%.2f MTD", mtdCost);
+        } else if (mtdCost < 100.0f) {
+            snprintf(cBuf, sizeof(cBuf), "%.2f %s", mtdCost, curr);
         } else {
             snprintf(cBuf, sizeof(cBuf), "%.0f %s MTD", mtdCost, curr);
         }
@@ -216,38 +223,41 @@ static void render_current_project() {
         char fBuf[32];
         if (strcmp(curr, "USD") == 0) {
             snprintf(fBuf, sizeof(fBuf), "Est. End: $%.2f", forecast);
+        } else if (forecast < 100.0f) {
+            snprintf(fBuf, sizeof(fBuf), "Est. End: %.2f %s", forecast, curr);
         } else {
             snprintf(fBuf, sizeof(fBuf), "Est. End: %.0f %s", forecast, curr);
         }
         lv_label_set_text(s_forecastLabel, fBuf);
     }
 
-    // 3. Top Services Breakdown
+    // 3. Top Services Breakdown (clear unused slots when switching between projects)
     JsonArrayConst svcs = proj["service_breakdown"].as<JsonArrayConst>();
-    if (!svcs.isNull()) {
-        for (int i = 0; i < 4; i++) {
-            if (i < (int)svcs.size() && s_serviceLabels[i]) {
-                JsonObjectConst sItem = svcs[i];
-                const char* sName = sItem["service"] | "Service";
-                int pct = sItem["pct"] | 0;
-                float sCost = sItem["cost"] | 0.0f;
+    for (int i = 0; i < 4; i++) {
+        if (!s_serviceLabels[i]) continue;
+        if (!svcs.isNull() && i < (int)svcs.size()) {
+            JsonObjectConst sItem = svcs[i];
+            const char* sName = sItem["service"] | "Service";
+            int pct = sItem["pct"] | 0;
+            float sCost = sItem["cost"] | 0.0f;
 
-                char sBuf[64];
-                if (strcmp(curr, "USD") == 0) {
-                    snprintf(sBuf, sizeof(sBuf), "%d. %s: %d%% ($%.0f)", i + 1, sName, pct, sCost);
-                } else {
-                    snprintf(sBuf, sizeof(sBuf), "%d. %s: %d%%", i + 1, sName, pct);
-                }
-                lv_label_set_text(s_serviceLabels[i], sBuf);
+            char sBuf[64];
+            if (strcmp(curr, "USD") == 0) {
+                snprintf(sBuf, sizeof(sBuf), "%d. %s: %d%% ($%.2f)", i + 1, sName, pct, sCost);
+            } else {
+                snprintf(sBuf, sizeof(sBuf), "%d. %s: %d%%", i + 1, sName, pct);
             }
+            lv_label_set_text(s_serviceLabels[i], sBuf);
+        } else {
+            lv_label_set_text(s_serviceLabels[i], "");
         }
     }
 
     // 4. Daily Cost Bar Chart (10 Bars)
     JsonArrayConst daily = proj["daily_costs"].as<JsonArrayConst>();
     if (!daily.isNull() && daily.size() > 0) {
-        // Find max cost for scaling
-        float maxCost = 1.0f;
+        // Find true max cost for scaling
+        float maxCost = 0.0f;
         for (JsonObjectConst d : daily) {
             float c = d["cost"] | 0.0f;
             if (c > maxCost) maxCost = c;
@@ -255,18 +265,27 @@ static void render_current_project() {
 
         if (s_chartMaxLabel) {
             char mBuf[16];
-            snprintf(mBuf, sizeof(mBuf), "Max: %.0f", maxCost);
+            if (maxCost <= 0.001f) {
+                snprintf(mBuf, sizeof(mBuf), "Max: 0");
+            } else if (maxCost < 10.0f) {
+                snprintf(mBuf, sizeof(mBuf), "Max: %.2f", maxCost);
+            } else if (maxCost < 100.0f) {
+                snprintf(mBuf, sizeof(mBuf), "Max: %.1f", maxCost);
+            } else {
+                snprintf(mBuf, sizeof(mBuf), "Max: %.0f", maxCost);
+            }
             lv_label_set_text(s_chartMaxLabel, mBuf);
         }
 
+        float scaleMax = (maxCost > 0.001f) ? maxCost : 1.0f;
         int count = min((int)daily.size(), 10);
         for (int i = 0; i < count; i++) {
             JsonObjectConst d = daily[i];
             float c = d["cost"] | 0.0f;
             const char* dateStr = d["date"] | "";
 
-            // Calculate bar height: max 125px
-            int barHeight = max(4, (int)((c / maxCost) * 125.0f));
+            // Zero-cost days sit flush (1px) on the baseline; non-zero bars scale up to 125px
+            int barHeight = (c <= 0.001f) ? 1 : max(4, (int)((c / scaleMax) * 125.0f));
             int xPos = 4 + (i * 17);
 
             if (s_barObjects[i]) {
