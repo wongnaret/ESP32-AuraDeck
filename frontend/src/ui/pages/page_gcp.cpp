@@ -22,13 +22,14 @@ static constexpr int GCP_TOP_TICK_Y = 13;  // 100% scale line
 static constexpr int GCP_MID_TICK_Y = 81;  // 50% scale line
 static constexpr int GCP_SWATCH_SZ  = 10;
 
-static lv_obj_t* s_projectTitleLabel  = nullptr;
-static lv_obj_t* s_switchHintLabel    = nullptr;
-static lv_obj_t* s_mtdCostLabel       = nullptr;
-static lv_obj_t* s_forecastLabel      = nullptr;
-static lv_obj_t* s_serviceLabels[4]   = { nullptr };
-static lv_obj_t* s_swatchCanvas[4]    = { nullptr };
-static lv_color_t* s_swatchBufs[4]    = { nullptr };
+static lv_obj_t* s_projectTitleLabel   = nullptr;
+static lv_obj_t* s_switchHintLabel     = nullptr;
+static lv_obj_t* s_mtdCostLabel        = nullptr;
+static lv_obj_t* s_forecastLabel       = nullptr;
+static lv_obj_t* s_serviceLabels[4]    = { nullptr };
+static lv_obj_t* s_serviceMetaLabels[4]= { nullptr };
+static lv_obj_t* s_swatchCanvas[4]     = { nullptr };
+static lv_color_t* s_swatchBufs[4]     = { nullptr };
 
 static lv_obj_t* s_chartContainer     = nullptr;
 static lv_obj_t* s_chartMaxLabel      = nullptr;
@@ -146,8 +147,9 @@ void create_page_gcp(lv_obj_t* parent) {
     s_yAxisZeroLabel    = nullptr;
     s_chartCanvas       = nullptr;
     for (int i = 0; i < 4; i++) {
-        s_serviceLabels[i] = nullptr;
-        s_swatchCanvas[i]  = nullptr;
+        s_serviceLabels[i]     = nullptr;
+        s_serviceMetaLabels[i] = nullptr;
+        s_swatchCanvas[i]      = nullptr;
     }
     for (int i = 0; i < 10; i++) {
         s_barDateLabels[i] = nullptr;
@@ -184,33 +186,36 @@ void create_page_gcp(lv_obj_t* parent) {
 
     lv_obj_t* mtdHdr = lv_label_create(leftBox);
     lv_obj_set_style_text_font(mtdHdr, &lv_font_montserrat_12, 0);
-    lv_obj_align(mtdHdr, LV_ALIGN_TOP_LEFT, 4, 2);
+    lv_obj_align(mtdHdr, LV_ALIGN_TOP_LEFT, 4, 1);
     lv_label_set_text(mtdHdr, "Month-to-Date Spend");
 
     s_mtdCostLabel = lv_label_create(leftBox);
     lv_obj_set_style_text_font(s_mtdCostLabel, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(s_mtdCostLabel, lv_color_black(), 0);
-    lv_obj_align(s_mtdCostLabel, LV_ALIGN_TOP_LEFT, 4, 18);
+    lv_obj_align(s_mtdCostLabel, LV_ALIGN_TOP_LEFT, 4, 16);
     lv_label_set_text(s_mtdCostLabel, "-- THB");
 
     s_forecastLabel = lv_label_create(leftBox);
     lv_obj_set_style_text_font(s_forecastLabel, &lv_font_montserrat_12, 0);
-    lv_obj_align(s_forecastLabel, LV_ALIGN_TOP_LEFT, 4, 48);
+    lv_obj_align(s_forecastLabel, LV_ALIGN_TOP_LEFT, 4, 45);
     lv_label_set_text(s_forecastLabel, "Est. End: --");
 
     lv_obj_t* lSep = lv_line_create(leftBox);
-    static lv_point_t l_sep_pts[] = { {4, 68}, {168, 68} };
+    static lv_point_t l_sep_pts[] = { {4, 63}, {166, 63} };
     lv_line_set_points(lSep, l_sep_pts, 2);
     lv_obj_set_style_line_width(lSep, 1, 0);
     lv_obj_set_style_line_color(lSep, lv_color_black(), 0);
 
     lv_obj_t* svcHdr = lv_label_create(leftBox);
     lv_obj_set_style_text_font(svcHdr, &lv_font_montserrat_12, 0);
-    lv_obj_align(svcHdr, LV_ALIGN_TOP_LEFT, 4, 74);
+    lv_obj_align(svcHdr, LV_ALIGN_TOP_LEFT, 4, 67);
     lv_label_set_text(svcHdr, "Top Services Breakdown");
 
+    // 4 compact 2-line rows (29px pitch: y=85, 114, 143, 172 -> ends y=196 inside 206px inner box)
     for (int i = 0; i < 4; i++) {
-        // 10x10 1-bit textured legend swatch matching the stacked bar pattern
+        int rowY = 85 + (i * 29);
+
+        // 10x10 1-bit textured legend swatch vertically centered beside the 2-line item
         if (s_swatchBufs[i]) {
             lv_mem_free(s_swatchBufs[i]);
             s_swatchBufs[i] = nullptr;
@@ -219,17 +224,28 @@ void create_page_gcp(lv_obj_t* parent) {
         if (s_swatchBufs[i]) {
             s_swatchCanvas[i] = lv_canvas_create(leftBox);
             lv_canvas_set_buffer(s_swatchCanvas[i], s_swatchBufs[i], GCP_SWATCH_SZ, GCP_SWATCH_SZ, LV_IMG_CF_TRUE_COLOR);
-            lv_obj_align(s_swatchCanvas[i], LV_ALIGN_TOP_LEFT, 4, 96 + (i * 26));
+            lv_obj_align(s_swatchCanvas[i], LV_ALIGN_TOP_LEFT, 4, rowY + 6);
             draw_legend_swatch(i);
             lv_obj_add_flag(s_swatchCanvas[i], LV_OBJ_FLAG_HIDDEN);
         }
 
+        // Line 1: Service Name (full 150px width, Montserrat 12)
         s_serviceLabels[i] = lv_label_create(leftBox);
         lv_obj_set_style_text_font(s_serviceLabels[i], &lv_font_montserrat_12, 0);
-        lv_obj_set_width(s_serviceLabels[i], 152);
+        lv_obj_set_style_text_color(s_serviceLabels[i], lv_color_black(), 0);
+        lv_obj_set_width(s_serviceLabels[i], 150);
         lv_label_set_long_mode(s_serviceLabels[i], LV_LABEL_LONG_DOT);
-        lv_obj_align(s_serviceLabels[i], LV_ALIGN_TOP_LEFT, 18, 94 + (i * 26));
+        lv_obj_align(s_serviceLabels[i], LV_ALIGN_TOP_LEFT, 18, rowY);
         lv_label_set_text(s_serviceLabels[i], "");
+
+        // Line 2: Cost + Percentage (e.g. "2.92 THB (57%)", Montserrat 10)
+        s_serviceMetaLabels[i] = lv_label_create(leftBox);
+        lv_obj_set_style_text_font(s_serviceMetaLabels[i], &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(s_serviceMetaLabels[i], lv_color_black(), 0);
+        lv_obj_set_width(s_serviceMetaLabels[i], 150);
+        lv_label_set_long_mode(s_serviceMetaLabels[i], LV_LABEL_LONG_CLIP);
+        lv_obj_align(s_serviceMetaLabels[i], LV_ALIGN_TOP_LEFT, 18, rowY + 14);
+        lv_label_set_text(s_serviceMetaLabels[i], "");
     }
 
     // ==========================================
@@ -371,7 +387,7 @@ static void render_current_project() {
         lv_label_set_text(s_forecastLabel, fBuf);
     }
 
-    // 3. Top Services Breakdown + matching pattern legend swatches
+    // 3. Top Services Breakdown (2-line: Service Name + Amount & Pct) + matching pattern legend swatches
     JsonArrayConst svcs = proj["service_breakdown"].as<JsonArrayConst>();
     for (int i = 0; i < 4; i++) {
         if (!s_serviceLabels[i]) continue;
@@ -381,19 +397,29 @@ static void render_current_project() {
             int pct = sItem["pct"] | 0;
             float sCost = sItem["cost"] | 0.0f;
 
-            char sBuf[64];
-            if (strcmp(curr, "USD") == 0) {
-                snprintf(sBuf, sizeof(sBuf), "%s: %d%% ($%.2f)", sName, pct, sCost);
-            } else {
-                snprintf(sBuf, sizeof(sBuf), "%s: %d%%", sName, pct);
+            lv_label_set_text(s_serviceLabels[i], sName);
+
+            if (s_serviceMetaLabels[i]) {
+                char mBuf[40];
+                if (strcmp(curr, "USD") == 0) {
+                    snprintf(mBuf, sizeof(mBuf), "$%.2f (%d%%)", sCost, pct);
+                } else if (sCost < 100.0f) {
+                    snprintf(mBuf, sizeof(mBuf), "%.2f %s (%d%%)", sCost, curr, pct);
+                } else {
+                    snprintf(mBuf, sizeof(mBuf), "%.0f %s (%d%%)", sCost, curr, pct);
+                }
+                lv_label_set_text(s_serviceMetaLabels[i], mBuf);
             }
-            lv_label_set_text(s_serviceLabels[i], sBuf);
+
             if (s_swatchCanvas[i]) {
                 lv_obj_clear_flag(s_swatchCanvas[i], LV_OBJ_FLAG_HIDDEN);
                 draw_legend_swatch(i);
             }
         } else {
             lv_label_set_text(s_serviceLabels[i], "");
+            if (s_serviceMetaLabels[i]) {
+                lv_label_set_text(s_serviceMetaLabels[i], "");
+            }
             if (s_swatchCanvas[i]) {
                 lv_obj_add_flag(s_swatchCanvas[i], LV_OBJ_FLAG_HIDDEN);
             }
@@ -550,8 +576,9 @@ void destroy_page_gcp() {
         s_chartBuf = nullptr;
     }
     for (int i = 0; i < 4; i++) {
-        s_serviceLabels[i] = nullptr;
-        s_swatchCanvas[i]  = nullptr;
+        s_serviceLabels[i]     = nullptr;
+        s_serviceMetaLabels[i] = nullptr;
+        s_swatchCanvas[i]      = nullptr;
         if (s_swatchBufs[i]) {
             lv_mem_free(s_swatchBufs[i]);
             s_swatchBufs[i] = nullptr;
