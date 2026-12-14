@@ -36,6 +36,7 @@ uint32_t custom_tick_get(void);
 #define LV_USE_THEME_MONO 1
 
 /* Typography: Enable standard default Montserrat vector fonts */
+#define LV_FONT_MONTSERRAT_10 1
 #define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_16 1
 #define LV_FONT_MONTSERRAT_24 1

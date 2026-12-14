@@ -14,8 +14,8 @@
 #include <math.h>
 
 // Chart canvas geometry (inside Right Zone 188x216, pad_all=4 -> inner 180x208)
-// Left 26px reserved for right-aligned Y-axis labels (Max / Mid / 0)
-static constexpr int GCP_CHART_W    = 150;
+// Left 24px reserved for right-aligned Montserrat-10 Y-axis labels (Max / Mid / 0)
+static constexpr int GCP_CHART_W    = 152;
 static constexpr int GCP_CHART_H    = 150; // y=0..149; baseline at y=149, max bar top at y=13 (height=136px)
 static constexpr int GCP_Y_AXIS_X   = 2;
 static constexpr int GCP_TOP_TICK_Y = 13;  // 100% scale line
@@ -255,29 +255,32 @@ void create_page_gcp(lv_obj_t* parent) {
     lv_obj_align(s_chartMaxLabel, LV_ALIGN_TOP_RIGHT, -4, 2);
     lv_label_set_text(s_chartMaxLabel, "Max: --");
 
-    // Y-Axis Scale Labels (right-aligned to x=24, aligned with 100%, 50%, 0% ticks on canvas)
+    // Y-Axis Scale Labels (Montserrat-10, right-aligned to x=22, aligned with 100%, 50%, 0% ticks)
     s_yAxisMaxLabel = lv_label_create(s_chartContainer);
-    lv_obj_set_style_text_font(s_yAxisMaxLabel, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_yAxisMaxLabel, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_yAxisMaxLabel, lv_color_black(), 0);
     lv_obj_set_style_text_align(s_yAxisMaxLabel, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(s_yAxisMaxLabel, 24);
-    lv_obj_align(s_yAxisMaxLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_TOP_TICK_Y - 6);
+    lv_obj_set_width(s_yAxisMaxLabel, 22);
+    lv_label_set_long_mode(s_yAxisMaxLabel, LV_LABEL_LONG_CLIP);
+    lv_obj_align(s_yAxisMaxLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_TOP_TICK_Y - 5);
     lv_label_set_text(s_yAxisMaxLabel, "");
 
     s_yAxisMidLabel = lv_label_create(s_chartContainer);
-    lv_obj_set_style_text_font(s_yAxisMidLabel, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_yAxisMidLabel, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_yAxisMidLabel, lv_color_black(), 0);
     lv_obj_set_style_text_align(s_yAxisMidLabel, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(s_yAxisMidLabel, 24);
-    lv_obj_align(s_yAxisMidLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_MID_TICK_Y - 6);
+    lv_obj_set_width(s_yAxisMidLabel, 22);
+    lv_label_set_long_mode(s_yAxisMidLabel, LV_LABEL_LONG_CLIP);
+    lv_obj_align(s_yAxisMidLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_MID_TICK_Y - 5);
     lv_label_set_text(s_yAxisMidLabel, "");
 
     s_yAxisZeroLabel = lv_label_create(s_chartContainer);
-    lv_obj_set_style_text_font(s_yAxisZeroLabel, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_yAxisZeroLabel, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_yAxisZeroLabel, lv_color_black(), 0);
     lv_obj_set_style_text_align(s_yAxisZeroLabel, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(s_yAxisZeroLabel, 24);
-    lv_obj_align(s_yAxisZeroLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_CHART_H - 11);
+    lv_obj_set_width(s_yAxisZeroLabel, 22);
+    lv_label_set_long_mode(s_yAxisZeroLabel, LV_LABEL_LONG_CLIP);
+    lv_obj_align(s_yAxisZeroLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_CHART_H - 9);
     lv_label_set_text(s_yAxisZeroLabel, "0");
 
     // Stacked bar canvas (allocated on page entry, freed on page exit — Rule 5)
@@ -289,18 +292,21 @@ void create_page_gcp(lv_obj_t* parent) {
     if (s_chartBuf) {
         s_chartCanvas = lv_canvas_create(s_chartContainer);
         lv_canvas_set_buffer(s_chartCanvas, s_chartBuf, GCP_CHART_W, GCP_CHART_H, LV_IMG_CF_TRUE_COLOR);
-        lv_obj_align(s_chartCanvas, LV_ALIGN_TOP_LEFT, 26, 25);
+        lv_obj_align(s_chartCanvas, LV_ALIGN_TOP_LEFT, 24, 25);
         clear_chart_canvas();
         lv_obj_invalidate(s_chartCanvas);
     }
 
-    // 10 Date Labels centered directly under each bar (bar x0 = 6 + i*14, w = 10 -> screen center = 37 + i*14)
+    // 10 Date Labels (Montserrat-10, single-line clipped, centered under each 10px bar)
+    // Bar i sits at canvas x = 6 + i*14..15 + i*14 -> container center = 35 + i*14
     for (int i = 0; i < 10; i++) {
-        int labelX = 30 + (i * 14);
+        int labelX = 28 + (i * 14);
         s_barDateLabels[i] = lv_label_create(s_chartContainer);
-        lv_obj_set_style_text_font(s_barDateLabels[i], &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(s_barDateLabels[i], &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(s_barDateLabels[i], lv_color_black(), 0);
         lv_obj_set_style_text_align(s_barDateLabels[i], LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_width(s_barDateLabels[i], 14);
+        lv_label_set_long_mode(s_barDateLabels[i], LV_LABEL_LONG_CLIP);
         lv_obj_align(s_barDateLabels[i], LV_ALIGN_TOP_LEFT, labelX, 180);
         lv_label_set_text(s_barDateLabels[i], "--");
     }
