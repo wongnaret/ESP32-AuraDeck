@@ -112,7 +112,7 @@ void create_page_ga4(lv_obj_t* parent) {
     // Left Zone: Realtime + 7D KPIs + Devices (232x238)
     // ==========================================
     lv_obj_t* leftBox = lv_obj_create(parent);
-    lv_obj_set_size(leftBox, 232, 238);
+    lv_obj_set_size(leftBox, 232, 240);
     lv_obj_align(leftBox, LV_ALIGN_TOP_LEFT, 12, 26);
     lv_obj_set_style_radius(leftBox, 4, 0);
     lv_obj_set_style_border_color(leftBox, lv_color_black(), 0);
@@ -198,7 +198,7 @@ void create_page_ga4(lv_obj_t* parent) {
     // Right Zone: 7D Top Cities + 7D Views Trend (138x238)
     // ==========================================
     lv_obj_t* rightBox = lv_obj_create(parent);
-    lv_obj_set_size(rightBox, 138, 238);
+    lv_obj_set_size(rightBox, 138, 240);
     lv_obj_align(rightBox, LV_ALIGN_TOP_RIGHT, -12, 26);
     lv_obj_set_style_radius(rightBox, 4, 0);
     lv_obj_set_style_border_color(rightBox, lv_color_black(), 0);

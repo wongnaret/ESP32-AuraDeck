@@ -175,7 +175,7 @@ void create_page_home(lv_obj_t* parent) {
     // Tier 3: 6-Hour Rain Forecast Strip
     // ==========================================
     s_forecastBox = lv_obj_create(parent);
-    lv_obj_set_size(s_forecastBox, 370, 144);
+    lv_obj_set_size(s_forecastBox, 370, 148);
     lv_obj_align(s_forecastBox, LV_ALIGN_TOP_MID, 0, 118);
     lv_obj_set_style_radius(s_forecastBox, 4, 0);
     lv_obj_set_style_border_color(s_forecastBox, lv_color_black(), 0);
@@ -193,7 +193,7 @@ void create_page_home(lv_obj_t* parent) {
     int curHour = dt.hour();
     for (int i = 0; i < 6; i++) {
         lv_obj_t* colBox = lv_obj_create(s_forecastBox);
-        lv_obj_set_size(colBox, 56, 110);
+        lv_obj_set_size(colBox, 56, 114);
         lv_obj_align(colBox, LV_ALIGN_TOP_LEFT, 4 + (i * 59), 20);
         lv_obj_set_style_radius(colBox, 3, 0);
         lv_obj_set_style_border_color(colBox, lv_color_black(), 0);

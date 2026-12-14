@@ -13,13 +13,13 @@
 #include <Arduino.h>
 #include <math.h>
 
-// Chart canvas geometry (inside Right Zone 188x216, pad_all=4 -> inner 180x208)
+// Chart canvas geometry (inside Right Zone 188x238, pad_all=4 -> inner 180x228)
 // Left 24px reserved for right-aligned Montserrat-10 Y-axis labels (Max / Mid / 0)
 static constexpr int GCP_CHART_W    = 152;
-static constexpr int GCP_CHART_H    = 150; // y=0..149; baseline at y=149, max bar top at y=13 (height=136px)
+static constexpr int GCP_CHART_H    = 172; // y=0..171; baseline at y=171, max bar top at y=13 (height=158px)
 static constexpr int GCP_Y_AXIS_X   = 2;
 static constexpr int GCP_TOP_TICK_Y = 13;  // 100% scale line
-static constexpr int GCP_MID_TICK_Y = 81;  // 50% scale line
+static constexpr int GCP_MID_TICK_Y = 92;  // 50% scale line (170 - 79 + 1 = 92)
 static constexpr int GCP_SWATCH_SZ  = 10;
 
 static lv_obj_t* s_projectTitleLabel   = nullptr;
@@ -172,10 +172,10 @@ void create_page_gcp(lv_obj_t* parent) {
     lv_label_set_text(s_switchHintLabel, "BOOT: Switch");
 
     // ==========================================
-    // Left Zone: Spend Summary & Top Services (180x216)
+    // Left Zone: Spend Summary & Top Services (180x238 -> bottom=266, 8px margin)
     // ==========================================
     lv_obj_t* leftBox = lv_obj_create(parent);
-    lv_obj_set_size(leftBox, 180, 216);
+    lv_obj_set_size(leftBox, 180, 238);
     lv_obj_align(leftBox, LV_ALIGN_TOP_LEFT, 12, 28);
     lv_obj_set_style_radius(leftBox, 4, 0);
     lv_obj_set_style_border_color(leftBox, lv_color_black(), 0);
@@ -190,30 +190,30 @@ void create_page_gcp(lv_obj_t* parent) {
     lv_label_set_text(mtdHdr, "Month-to-Date Spend");
 
     s_mtdCostLabel = lv_label_create(leftBox);
-    lv_obj_set_style_text_font(s_mtdCostLabel, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_font(s_mtdCostLabel, &lv_font_montserrat_32, 0);
     lv_obj_set_style_text_color(s_mtdCostLabel, lv_color_black(), 0);
-    lv_obj_align(s_mtdCostLabel, LV_ALIGN_TOP_LEFT, 4, 16);
+    lv_obj_align(s_mtdCostLabel, LV_ALIGN_TOP_LEFT, 4, 15);
     lv_label_set_text(s_mtdCostLabel, "-- THB");
 
     s_forecastLabel = lv_label_create(leftBox);
     lv_obj_set_style_text_font(s_forecastLabel, &lv_font_montserrat_12, 0);
-    lv_obj_align(s_forecastLabel, LV_ALIGN_TOP_LEFT, 4, 45);
+    lv_obj_align(s_forecastLabel, LV_ALIGN_TOP_LEFT, 4, 51);
     lv_label_set_text(s_forecastLabel, "Est. End: --");
 
     lv_obj_t* lSep = lv_line_create(leftBox);
-    static lv_point_t l_sep_pts[] = { {4, 63}, {166, 63} };
+    static lv_point_t l_sep_pts[] = { {4, 69}, {166, 69} };
     lv_line_set_points(lSep, l_sep_pts, 2);
     lv_obj_set_style_line_width(lSep, 1, 0);
     lv_obj_set_style_line_color(lSep, lv_color_black(), 0);
 
     lv_obj_t* svcHdr = lv_label_create(leftBox);
     lv_obj_set_style_text_font(svcHdr, &lv_font_montserrat_12, 0);
-    lv_obj_align(svcHdr, LV_ALIGN_TOP_LEFT, 4, 67);
+    lv_obj_align(svcHdr, LV_ALIGN_TOP_LEFT, 4, 74);
     lv_label_set_text(svcHdr, "Top Services Breakdown");
 
-    // 4 compact 2-line rows (29px pitch: y=85, 114, 143, 172 -> ends y=196 inside 206px inner box)
+    // 4 spacious 2-line rows (33px pitch: y=92, 125, 158, 191 -> ends y=219 inside 228px inner box)
     for (int i = 0; i < 4; i++) {
-        int rowY = 85 + (i * 29);
+        int rowY = 92 + (i * 33);
 
         // 10x10 1-bit textured legend swatch vertically centered beside the 2-line item
         if (s_swatchBufs[i]) {
@@ -224,7 +224,7 @@ void create_page_gcp(lv_obj_t* parent) {
         if (s_swatchBufs[i]) {
             s_swatchCanvas[i] = lv_canvas_create(leftBox);
             lv_canvas_set_buffer(s_swatchCanvas[i], s_swatchBufs[i], GCP_SWATCH_SZ, GCP_SWATCH_SZ, LV_IMG_CF_TRUE_COLOR);
-            lv_obj_align(s_swatchCanvas[i], LV_ALIGN_TOP_LEFT, 4, rowY + 6);
+            lv_obj_align(s_swatchCanvas[i], LV_ALIGN_TOP_LEFT, 4, rowY + 8);
             draw_legend_swatch(i);
             lv_obj_add_flag(s_swatchCanvas[i], LV_OBJ_FLAG_HIDDEN);
         }
@@ -238,21 +238,21 @@ void create_page_gcp(lv_obj_t* parent) {
         lv_obj_align(s_serviceLabels[i], LV_ALIGN_TOP_LEFT, 18, rowY);
         lv_label_set_text(s_serviceLabels[i], "");
 
-        // Line 2: Cost + Percentage (e.g. "2.92 THB (57%)", Montserrat 10)
+        // Line 2: Cost + Percentage (e.g. "2.94 THB (57%)", upgraded to Montserrat 12)
         s_serviceMetaLabels[i] = lv_label_create(leftBox);
-        lv_obj_set_style_text_font(s_serviceMetaLabels[i], &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(s_serviceMetaLabels[i], &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_color(s_serviceMetaLabels[i], lv_color_black(), 0);
         lv_obj_set_width(s_serviceMetaLabels[i], 150);
-        lv_label_set_long_mode(s_serviceMetaLabels[i], LV_LABEL_LONG_CLIP);
+        lv_label_set_long_mode(s_serviceMetaLabels[i], LV_LABEL_LONG_DOT);
         lv_obj_align(s_serviceMetaLabels[i], LV_ALIGN_TOP_LEFT, 18, rowY + 14);
         lv_label_set_text(s_serviceMetaLabels[i], "");
     }
 
     // ==========================================
-    // Right Zone: 10-Day Stacked Daily Spend Bar Chart (188x216)
+    // Right Zone: 10-Day Stacked Daily Spend Bar Chart (188x238 -> bottom=266, 8px margin)
     // ==========================================
     s_chartContainer = lv_obj_create(parent);
-    lv_obj_set_size(s_chartContainer, 188, 216);
+    lv_obj_set_size(s_chartContainer, 188, 238);
     lv_obj_align(s_chartContainer, LV_ALIGN_TOP_RIGHT, -12, 28);
     lv_obj_set_style_radius(s_chartContainer, 4, 0);
     lv_obj_set_style_border_color(s_chartContainer, lv_color_black(), 0);
@@ -323,7 +323,7 @@ void create_page_gcp(lv_obj_t* parent) {
         lv_obj_set_style_text_align(s_barDateLabels[i], LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_width(s_barDateLabels[i], 14);
         lv_label_set_long_mode(s_barDateLabels[i], LV_LABEL_LONG_CLIP);
-        lv_obj_align(s_barDateLabels[i], LV_ALIGN_TOP_LEFT, labelX, 180);
+        lv_obj_align(s_barDateLabels[i], LV_ALIGN_TOP_LEFT, labelX, 25 + GCP_CHART_H + 5);
         lv_label_set_text(s_barDateLabels[i], "--");
     }
 
@@ -362,16 +362,19 @@ static void render_current_project() {
         lv_label_set_text(s_switchHintLabel, (projects.size() > 1) ? "BOOT: Next" : "");
     }
 
-    // 2. MTD Cost & Forecast (preserve 2 decimals for small amounts < 100)
+    // 2. MTD Cost & Forecast (adaptive 32px hero font for <= 8 chars, 24px fallback for longer strings)
     if (s_mtdCostLabel) {
         char cBuf[32];
         if (strcmp(curr, "USD") == 0) {
-            snprintf(cBuf, sizeof(cBuf), "$%.2f MTD", mtdCost);
+            snprintf(cBuf, sizeof(cBuf), "$%.2f", mtdCost);
         } else if (mtdCost < 100.0f) {
             snprintf(cBuf, sizeof(cBuf), "%.2f %s", mtdCost, curr);
         } else {
-            snprintf(cBuf, sizeof(cBuf), "%.0f %s MTD", mtdCost, curr);
+            snprintf(cBuf, sizeof(cBuf), "%.0f %s", mtdCost, curr);
         }
+        bool useHero32 = (strlen(cBuf) <= 8);
+        lv_obj_set_style_text_font(s_mtdCostLabel, useHero32 ? &lv_font_montserrat_32 : &lv_font_montserrat_24, 0);
+        lv_obj_align(s_mtdCostLabel, LV_ALIGN_TOP_LEFT, 4, useHero32 ? 15 : 19);
         lv_label_set_text(s_mtdCostLabel, cBuf);
     }
 
@@ -468,8 +471,8 @@ static void render_current_project() {
         clear_chart_canvas();
 
         float scaleMax = (maxCost > 0.001f) ? maxCost : 1.0f;
-        const int maxBarPx = 136; // 148 - 136 + 1 = 13 == GCP_TOP_TICK_Y
-        const int barBaseY = GCP_CHART_H - 2; // sits immediately above 1px baseline at y=149
+        const int maxBarPx = (GCP_CHART_H - 2) - GCP_TOP_TICK_Y + 1; // 170 - 13 + 1 = 158px
+        const int barBaseY = GCP_CHART_H - 2; // sits immediately above 1px baseline at y=171
         const int barWidth = 10;
 
         int count = min((int)daily.size(), 10);

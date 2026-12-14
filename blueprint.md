@@ -195,14 +195,14 @@ This project is an ambient, low-power, reflective desk dashboard based on the **
 ### Page 7: GCP Multi-Project Cloud Billing & Daily Forecast
 * **Purpose:** Full Billing Account overview (`All Billing`) plus per-project breakdown sub-pages, month-end linear forecast, top 4 services breakdown (net of Free Tier/promotional credits), and 10-day daily spend bar chart aligned to Google Cloud Billing's canonical `America/Los_Angeles` timezone & `invoice.month`.
 * **Navigation:** Page 1 (`GCP [1/N]: All Billing`) displays the complete billing account total; pressing `BOOT` (GPIO0) cycles through individual projects inside the billing account sorted by MTD spend descending (`GCP [2/N]: TrailHub`, etc.).
-* **Layout Structure (Dual-Zone):**
+* **Layout Structure (Dual-Zone, unified `8px` bottom margin — cards bottom at `y=266` matching Home/GA4/Calendar):**
   * **Top Status Header:** Scope/Project Title with ellipsis truncation and pagination index (`GCP [1/3]: All Billing`) plus dynamic `BOOT: Next` hint when multiple pages exist.
-  * **Left Zone (180px):**
-    * **Month-to-Date Spend:** Prominent MTD amount with native currency, showing 2 decimals for amounts `< 100` (e.g. `5.62 THB` or `$12.50 MTD`) and whole units for `>= 100`.
+  * **Left Zone (`180x238`):**
+    * **Month-to-Date Spend:** Prominent MTD amount with adaptive hero typography (`Montserrat 32` for `<= 8` chars like `5.13 THB` or `$12.50`; `Montserrat 24` fallback for longer amounts).
     * **Month-End Forecast:** Linear run-rate estimate (`Est. End: 12.44 THB`).
-    * **Top 4 Services Breakdown:** Compact 2-line items (Line 1: full service name in `Montserrat 12`; Line 2: exact currency spend + net percentage in `Montserrat 10`, e.g. `2.92 THB (57%)`), each paired with a `10x10` 1-bit monochrome texture legend swatch (`Solid Black` → `50% Checkerboard` → `45° Diagonal Hatch` → `25% Stipple Dots`) matching the stacked bar chart. Unused slots are cleared and hidden when a project has fewer than 4 services.
-  * **Right Zone (188px):**
-    * **10-Day Stacked Daily Spend Bar Chart:** Rendered on a dynamically allocated `152x150` `lv_canvas` (freed on page exit) with an L-shaped Y/X axis, `Montserrat 10` right-aligned `Max / Mid / 0` Y-axis scale labels, subtle dotted horizontal 50%/100% guide lines, stacked per-service segments (`daily_costs[].s`: Top 1..4 + Hollow White `Other`), crisp 1px borders, single-line `Montserrat 10` Pacific-aligned date labels, and adaptive decimal `Max:` header.
+    * **Top 4 Services Breakdown:** Spacious 2-line items (Line 1: full service name in `Montserrat 12`; Line 2: exact currency spend + net percentage in `Montserrat 12`, e.g. `2.94 THB (57%)`), each paired with a `10x10` 1-bit monochrome texture legend swatch (`Solid Black` → `50% Checkerboard` → `45° Diagonal Hatch` → `25% Stipple Dots`) matching the stacked bar chart. Unused slots are cleared and hidden when a project has fewer than 4 services.
+  * **Right Zone (`188x238`):**
+    * **10-Day Stacked Daily Spend Bar Chart:** Rendered on a dynamically allocated `152x172` `lv_canvas` (freed on page exit) with an L-shaped Y/X axis, `Montserrat 10` right-aligned `Max / Mid / 0` Y-axis scale labels, subtle dotted horizontal 50%/100% guide lines, stacked per-service segments (`daily_costs[].s`: Top 1..4 + Hollow White `Other`), crisp 1px borders, single-line `Montserrat 10` Pacific-aligned date labels, and adaptive decimal `Max:` header.
 
 ---
 
