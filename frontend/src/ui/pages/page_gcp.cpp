@@ -1,10 +1,11 @@
 /**
  * @file page_gcp.cpp
  * @brief Source for Screen 7 (GCP Multi-Project Cloud Billing & Daily Forecast) of the AuraDeck dashboard.
- * Layout:
+ * Layout (unified 8px bottom margin — cards bottom at y=266 inside 400x274 viewport):
  * - Top: Project/Scope Name, Index Indicator [1/N], and dynamic BOOT switch hint
- * - Left Zone: MTD Spend, Month-End Forecast, Top 4 Services breakdown with 1-bit pattern legend swatches
- * - Right Zone: 10-Day Stacked Daily Spend Bar Chart rendered on an lv_canvas using distinct 1-bit monochrome textures
+ * - Left Zone (180x238): Hero MTD Spend (32px/24px adaptive), Forecast, Top 4 Services (2-line with cost + pct + 1-bit swatch)
+ * - Right Zone (188x238): 14-Day Horizontal Stacked Daily Spend Bar Chart (newest day at top) on lv_canvas
+ *   with distinct 1-bit monochrome textures, Y-axis dates (01..14), and X-axis cost scale (0 / Mid / Max).
  */
 
 #include "page_gcp.h"
@@ -13,32 +14,39 @@
 #include <Arduino.h>
 #include <math.h>
 
-// Chart canvas geometry (inside Right Zone 188x238, pad_all=4 -> inner 180x228)
-// Left 24px reserved for right-aligned Montserrat-10 Y-axis labels (Max / Mid / 0)
-static constexpr int GCP_CHART_W    = 152;
-static constexpr int GCP_CHART_H    = 172; // y=0..171; baseline at y=171, max bar top at y=13 (height=158px)
-static constexpr int GCP_Y_AXIS_X   = 2;
-static constexpr int GCP_TOP_TICK_Y = 13;  // 100% scale line
-static constexpr int GCP_MID_TICK_Y = 92;  // 50% scale line (170 - 79 + 1 = 92)
+// Horizontal bar chart geometry (inside Right Zone 188x238, pad_all=4 -> inner 180x228)
+// Left 22px reserved for right-aligned Montserrat-10 date labels (14 rows, newest at top)
+// Bottom 18px reserved for X-axis cost scale labels (0 / Mid / Max)
+static constexpr int GCP_MAX_DAYS   = 14;
+static constexpr int GCP_CHART_W    = 154;
+static constexpr int GCP_CHART_H    = 190; // y=0..189; X-axis line at y=187, ticks at y=187..189
+static constexpr int GCP_X_AXIS_Y   = 187;
+static constexpr int GCP_BAR_START_X = 1;  // sits immediately right of Y-axis at x=0
+static constexpr int GCP_MAX_BAR_W  = 147; // x=1..147 -> 100% tick at x=148
+static constexpr int GCP_MID_TICK_X = 74;  // 50% scale line
+static constexpr int GCP_MAX_TICK_X = 148; // 100% scale line
+static constexpr int GCP_ROW_START_Y = 4;
+static constexpr int GCP_ROW_PITCH  = 13;  // 14 rows * 13 = 182px (y=4..181)
+static constexpr int GCP_BAR_H      = 9;
 static constexpr int GCP_SWATCH_SZ  = 10;
 
-static lv_obj_t* s_projectTitleLabel   = nullptr;
-static lv_obj_t* s_switchHintLabel     = nullptr;
-static lv_obj_t* s_mtdCostLabel        = nullptr;
-static lv_obj_t* s_forecastLabel       = nullptr;
-static lv_obj_t* s_serviceLabels[4]    = { nullptr };
-static lv_obj_t* s_serviceMetaLabels[4]= { nullptr };
-static lv_obj_t* s_swatchCanvas[4]     = { nullptr };
-static lv_color_t* s_swatchBufs[4]     = { nullptr };
+static lv_obj_t* s_projectTitleLabel    = nullptr;
+static lv_obj_t* s_switchHintLabel      = nullptr;
+static lv_obj_t* s_mtdCostLabel         = nullptr;
+static lv_obj_t* s_forecastLabel        = nullptr;
+static lv_obj_t* s_serviceLabels[4]     = { nullptr };
+static lv_obj_t* s_serviceMetaLabels[4] = { nullptr };
+static lv_obj_t* s_swatchCanvas[4]      = { nullptr };
+static lv_color_t* s_swatchBufs[4]      = { nullptr };
 
-static lv_obj_t* s_chartContainer     = nullptr;
-static lv_obj_t* s_chartMaxLabel      = nullptr;
-static lv_obj_t* s_yAxisMaxLabel      = nullptr;
-static lv_obj_t* s_yAxisMidLabel      = nullptr;
-static lv_obj_t* s_yAxisZeroLabel     = nullptr;
-static lv_obj_t* s_chartCanvas        = nullptr;
-static lv_color_t* s_chartBuf         = nullptr;
-static lv_obj_t* s_barDateLabels[10]  = { nullptr };
+static lv_obj_t* s_chartContainer              = nullptr;
+static lv_obj_t* s_chartMaxLabel               = nullptr;
+static lv_obj_t* s_xAxisZeroLabel              = nullptr;
+static lv_obj_t* s_xAxisMidLabel               = nullptr;
+static lv_obj_t* s_xAxisMaxLabel               = nullptr;
+static lv_obj_t* s_chartCanvas                 = nullptr;
+static lv_color_t* s_chartBuf                  = nullptr;
+static lv_obj_t* s_barDateLabels[GCP_MAX_DAYS] = { nullptr };
 
 static int s_activeProjectIdx = 0;
 static DynamicJsonDocument* s_cachedGcpDoc = nullptr;
@@ -81,22 +89,22 @@ static void draw_legend_swatch(int idx) {
     lv_obj_invalidate(s_swatchCanvas[idx]);
 }
 
-static void draw_bar_segment(int x0, int barW, int yTop, int yBottom, int patternIdx) {
-    if (!s_chartBuf || yTop > yBottom) return;
-    if (yTop < 0) yTop = 0;
-    if (yBottom >= GCP_CHART_H) yBottom = GCP_CHART_H - 1;
-    int x1 = x0 + barW - 1;
+static void draw_hbar_segment(int xLeft, int xRight, int y0, int barH, int patternIdx) {
+    if (!s_chartBuf || xLeft > xRight) return;
+    if (xLeft < GCP_BAR_START_X) xLeft = GCP_BAR_START_X;
+    if (xRight >= GCP_CHART_W) xRight = GCP_CHART_W - 1;
+    int y1 = y0 + barH - 1;
 
-    for (int y = yTop; y <= yBottom; y++) {
-        for (int x = x0; x <= x1; x++) {
-            bool isEdge = (x == x0 || x == x1 || y == yTop);
+    for (int y = y0; y <= y1; y++) {
+        for (int x = xLeft; x <= xRight; x++) {
+            bool isEdge = (y == y0 || y == y1 || x == xLeft || x == xRight);
             bool px = isEdge ? true : pattern_is_black(patternIdx, x, y);
             canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, y, px);
         }
     }
 }
 
-static void format_y_axis_value(float val, char* buf, size_t bufSize) {
+static void format_axis_value(float val, char* buf, size_t bufSize) {
     if (val <= 0.001f) {
         snprintf(buf, bufSize, "0");
     } else if (val < 10.0f) {
@@ -115,22 +123,23 @@ static void clear_chart_canvas() {
     for (int i = 0; i < total; i++) {
         s_chartBuf[i] = white;
     }
-    // L-shaped axes: vertical Y-axis line + horizontal X-axis baseline
-    for (int y = 8; y < GCP_CHART_H; y++) {
-        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, GCP_Y_AXIS_X, y, true);
+    // L-shaped axes: vertical Y-axis (date axis at x=0) + horizontal X-axis (cost axis at y=187)
+    for (int y = 0; y <= GCP_X_AXIS_Y; y++) {
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, 0, y, true);
     }
     for (int x = 0; x < GCP_CHART_W; x++) {
-        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, GCP_CHART_H - 1, true);
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, GCP_X_AXIS_Y, true);
     }
-    // Left-pointing tick marks at 100% and 50%
-    for (int x = 0; x <= GCP_Y_AXIS_X; x++) {
-        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, GCP_TOP_TICK_Y, true);
-        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, GCP_MID_TICK_Y, true);
+    // Downward tick marks along X-axis at 0%, 50%, 100%
+    for (int y = GCP_X_AXIS_Y; y < GCP_CHART_H; y++) {
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, 0, y, true);
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, GCP_MID_TICK_X, y, true);
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, GCP_MAX_TICK_X, y, true);
     }
-    // Subtle dotted horizontal guide lines at 100% and 50% (bars paint cleanly over them)
-    for (int x = GCP_Y_AXIS_X + 3; x < GCP_CHART_W; x += 4) {
-        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, GCP_TOP_TICK_Y, true);
-        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, GCP_MID_TICK_Y, true);
+    // Subtle vertical dotted guide lines at 50% and 100% (bars paint cleanly over them)
+    for (int y = 2; y < GCP_X_AXIS_Y - 1; y += 4) {
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, GCP_MID_TICK_X, y, true);
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, GCP_MAX_TICK_X, y, true);
     }
 }
 
@@ -142,16 +151,16 @@ void create_page_gcp(lv_obj_t* parent) {
     s_forecastLabel     = nullptr;
     s_chartContainer    = nullptr;
     s_chartMaxLabel     = nullptr;
-    s_yAxisMaxLabel     = nullptr;
-    s_yAxisMidLabel     = nullptr;
-    s_yAxisZeroLabel    = nullptr;
+    s_xAxisZeroLabel    = nullptr;
+    s_xAxisMidLabel     = nullptr;
+    s_xAxisMaxLabel     = nullptr;
     s_chartCanvas       = nullptr;
     for (int i = 0; i < 4; i++) {
         s_serviceLabels[i]     = nullptr;
         s_serviceMetaLabels[i] = nullptr;
         s_swatchCanvas[i]      = nullptr;
     }
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < GCP_MAX_DAYS; i++) {
         s_barDateLabels[i] = nullptr;
     }
 
@@ -238,7 +247,7 @@ void create_page_gcp(lv_obj_t* parent) {
         lv_obj_align(s_serviceLabels[i], LV_ALIGN_TOP_LEFT, 18, rowY);
         lv_label_set_text(s_serviceLabels[i], "");
 
-        // Line 2: Cost + Percentage (e.g. "2.94 THB (57%)", upgraded to Montserrat 12)
+        // Line 2: Cost + Percentage (e.g. "2.94 THB (57%)", Montserrat 12)
         s_serviceMetaLabels[i] = lv_label_create(leftBox);
         lv_obj_set_style_text_font(s_serviceMetaLabels[i], &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_color(s_serviceMetaLabels[i], lv_color_black(), 0);
@@ -249,7 +258,7 @@ void create_page_gcp(lv_obj_t* parent) {
     }
 
     // ==========================================
-    // Right Zone: 10-Day Stacked Daily Spend Bar Chart (188x238 -> bottom=266, 8px margin)
+    // Right Zone: 14-Day Horizontal Stacked Daily Spend Bar Chart (188x238 -> bottom=266, 8px margin)
     // ==========================================
     s_chartContainer = lv_obj_create(parent);
     lv_obj_set_size(s_chartContainer, 188, 238);
@@ -264,42 +273,27 @@ void create_page_gcp(lv_obj_t* parent) {
     lv_obj_t* chartHdr = lv_label_create(s_chartContainer);
     lv_obj_set_style_text_font(chartHdr, &lv_font_montserrat_12, 0);
     lv_obj_align(chartHdr, LV_ALIGN_TOP_LEFT, 4, 2);
-    lv_label_set_text(chartHdr, "Daily Cost (10D)");
+    lv_label_set_text(chartHdr, "Daily Cost (14D)");
 
     s_chartMaxLabel = lv_label_create(s_chartContainer);
     lv_obj_set_style_text_font(s_chartMaxLabel, &lv_font_montserrat_12, 0);
     lv_obj_align(s_chartMaxLabel, LV_ALIGN_TOP_RIGHT, -4, 2);
     lv_label_set_text(s_chartMaxLabel, "Max: --");
 
-    // Y-Axis Scale Labels (Montserrat-10, right-aligned to x=22, aligned with 100%, 50%, 0% ticks)
-    s_yAxisMaxLabel = lv_label_create(s_chartContainer);
-    lv_obj_set_style_text_font(s_yAxisMaxLabel, &lv_font_montserrat_10, 0);
-    lv_obj_set_style_text_color(s_yAxisMaxLabel, lv_color_black(), 0);
-    lv_obj_set_style_text_align(s_yAxisMaxLabel, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(s_yAxisMaxLabel, 22);
-    lv_label_set_long_mode(s_yAxisMaxLabel, LV_LABEL_LONG_CLIP);
-    lv_obj_align(s_yAxisMaxLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_TOP_TICK_Y - 5);
-    lv_label_set_text(s_yAxisMaxLabel, "");
+    // 14 Date Labels along Y-axis (Montserrat-10, right-aligned to x=19, newest day at top)
+    for (int i = 0; i < GCP_MAX_DAYS; i++) {
+        int labelY = 20 + GCP_ROW_START_Y + (i * GCP_ROW_PITCH) - 1;
+        s_barDateLabels[i] = lv_label_create(s_chartContainer);
+        lv_obj_set_style_text_font(s_barDateLabels[i], &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(s_barDateLabels[i], lv_color_black(), 0);
+        lv_obj_set_style_text_align(s_barDateLabels[i], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_width(s_barDateLabels[i], 19);
+        lv_label_set_long_mode(s_barDateLabels[i], LV_LABEL_LONG_CLIP);
+        lv_obj_align(s_barDateLabels[i], LV_ALIGN_TOP_LEFT, 0, labelY);
+        lv_label_set_text(s_barDateLabels[i], "");
+    }
 
-    s_yAxisMidLabel = lv_label_create(s_chartContainer);
-    lv_obj_set_style_text_font(s_yAxisMidLabel, &lv_font_montserrat_10, 0);
-    lv_obj_set_style_text_color(s_yAxisMidLabel, lv_color_black(), 0);
-    lv_obj_set_style_text_align(s_yAxisMidLabel, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(s_yAxisMidLabel, 22);
-    lv_label_set_long_mode(s_yAxisMidLabel, LV_LABEL_LONG_CLIP);
-    lv_obj_align(s_yAxisMidLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_MID_TICK_Y - 5);
-    lv_label_set_text(s_yAxisMidLabel, "");
-
-    s_yAxisZeroLabel = lv_label_create(s_chartContainer);
-    lv_obj_set_style_text_font(s_yAxisZeroLabel, &lv_font_montserrat_10, 0);
-    lv_obj_set_style_text_color(s_yAxisZeroLabel, lv_color_black(), 0);
-    lv_obj_set_style_text_align(s_yAxisZeroLabel, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(s_yAxisZeroLabel, 22);
-    lv_label_set_long_mode(s_yAxisZeroLabel, LV_LABEL_LONG_CLIP);
-    lv_obj_align(s_yAxisZeroLabel, LV_ALIGN_TOP_LEFT, 0, 25 + GCP_CHART_H - 9);
-    lv_label_set_text(s_yAxisZeroLabel, "0");
-
-    // Stacked bar canvas (allocated on page entry, freed on page exit — Rule 5)
+    // Horizontal stacked bar canvas (allocated on page entry, freed on page exit — Rule 5)
     if (s_chartBuf) {
         lv_mem_free(s_chartBuf);
         s_chartBuf = nullptr;
@@ -308,24 +302,38 @@ void create_page_gcp(lv_obj_t* parent) {
     if (s_chartBuf) {
         s_chartCanvas = lv_canvas_create(s_chartContainer);
         lv_canvas_set_buffer(s_chartCanvas, s_chartBuf, GCP_CHART_W, GCP_CHART_H, LV_IMG_CF_TRUE_COLOR);
-        lv_obj_align(s_chartCanvas, LV_ALIGN_TOP_LEFT, 24, 25);
+        lv_obj_align(s_chartCanvas, LV_ALIGN_TOP_LEFT, 22, 20);
         clear_chart_canvas();
         lv_obj_invalidate(s_chartCanvas);
     }
 
-    // 10 Date Labels (Montserrat-10, single-line clipped, centered under each 10px bar)
-    // Bar i sits at canvas x = 6 + i*14..15 + i*14 -> container center = 35 + i*14
-    for (int i = 0; i < 10; i++) {
-        int labelX = 28 + (i * 14);
-        s_barDateLabels[i] = lv_label_create(s_chartContainer);
-        lv_obj_set_style_text_font(s_barDateLabels[i], &lv_font_montserrat_10, 0);
-        lv_obj_set_style_text_color(s_barDateLabels[i], lv_color_black(), 0);
-        lv_obj_set_style_text_align(s_barDateLabels[i], LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_width(s_barDateLabels[i], 14);
-        lv_label_set_long_mode(s_barDateLabels[i], LV_LABEL_LONG_CLIP);
-        lv_obj_align(s_barDateLabels[i], LV_ALIGN_TOP_LEFT, labelX, 25 + GCP_CHART_H + 5);
-        lv_label_set_text(s_barDateLabels[i], "--");
-    }
+    // Bottom X-Axis Cost Scale Labels (Montserrat-10, aligned under 0%, 50%, 100% ticks)
+    s_xAxisZeroLabel = lv_label_create(s_chartContainer);
+    lv_obj_set_style_text_font(s_xAxisZeroLabel, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(s_xAxisZeroLabel, lv_color_black(), 0);
+    lv_obj_set_style_text_align(s_xAxisZeroLabel, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_width(s_xAxisZeroLabel, 24);
+    lv_label_set_long_mode(s_xAxisZeroLabel, LV_LABEL_LONG_CLIP);
+    lv_obj_align(s_xAxisZeroLabel, LV_ALIGN_TOP_LEFT, 20, 212);
+    lv_label_set_text(s_xAxisZeroLabel, "0");
+
+    s_xAxisMidLabel = lv_label_create(s_chartContainer);
+    lv_obj_set_style_text_font(s_xAxisMidLabel, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(s_xAxisMidLabel, lv_color_black(), 0);
+    lv_obj_set_style_text_align(s_xAxisMidLabel, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_xAxisMidLabel, 36);
+    lv_label_set_long_mode(s_xAxisMidLabel, LV_LABEL_LONG_CLIP);
+    lv_obj_align(s_xAxisMidLabel, LV_ALIGN_TOP_LEFT, 22 + GCP_MID_TICK_X - 18, 212);
+    lv_label_set_text(s_xAxisMidLabel, "");
+
+    s_xAxisMaxLabel = lv_label_create(s_chartContainer);
+    lv_obj_set_style_text_font(s_xAxisMaxLabel, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(s_xAxisMaxLabel, lv_color_black(), 0);
+    lv_obj_set_style_text_align(s_xAxisMaxLabel, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_width(s_xAxisMaxLabel, 36);
+    lv_label_set_long_mode(s_xAxisMaxLabel, LV_LABEL_LONG_CLIP);
+    lv_obj_align(s_xAxisMaxLabel, LV_ALIGN_TOP_LEFT, 22 + GCP_MAX_TICK_X - 32, 212);
+    lv_label_set_text(s_xAxisMaxLabel, "");
 
     // Render initial cached project if exists
     if (s_cachedGcpDoc != nullptr) {
@@ -429,12 +437,17 @@ static void render_current_project() {
         }
     }
 
-    // 4. Stacked Daily Cost Bar Chart (10 Bars on 1-bit textured lv_canvas)
+    // 4. Horizontal Stacked Daily Cost Bar Chart (up to 14 Days, newest day at top)
     JsonArrayConst daily = proj["daily_costs"].as<JsonArrayConst>();
     if (!daily.isNull() && daily.size() > 0) {
+        int totalDays = (int)daily.size();
+        int count = min(totalDays, GCP_MAX_DAYS);
+        // Take the most recent `count` entries from chronological daily[]
+        int startIdx = totalDays - count;
+
         float maxCost = 0.0f;
-        for (JsonObjectConst d : daily) {
-            float c = d["cost"] | 0.0f;
+        for (int k = startIdx; k < totalDays; k++) {
+            float c = daily[k]["cost"] | 0.0f;
             if (c > maxCost) maxCost = c;
         }
 
@@ -452,40 +465,44 @@ static void render_current_project() {
             lv_label_set_text(s_chartMaxLabel, mBuf);
         }
 
-        // Update Y-Axis Max / Mid / 0 labels
-        if (s_yAxisMaxLabel && s_yAxisMidLabel && s_yAxisZeroLabel) {
+        // Update bottom X-Axis 0 / Mid / Max labels
+        if (s_xAxisZeroLabel && s_xAxisMidLabel && s_xAxisMaxLabel) {
+            lv_label_set_text(s_xAxisZeroLabel, "0");
             if (maxCost <= 0.001f) {
-                lv_label_set_text(s_yAxisMaxLabel, "");
-                lv_label_set_text(s_yAxisMidLabel, "");
-                lv_label_set_text(s_yAxisZeroLabel, "0");
+                lv_label_set_text(s_xAxisMidLabel, "");
+                lv_label_set_text(s_xAxisMaxLabel, "");
             } else {
-                char yTopBuf[12], yMidBuf[12];
-                format_y_axis_value(maxCost, yTopBuf, sizeof(yTopBuf));
-                format_y_axis_value(maxCost * 0.5f, yMidBuf, sizeof(yMidBuf));
-                lv_label_set_text(s_yAxisMaxLabel, yTopBuf);
-                lv_label_set_text(s_yAxisMidLabel, yMidBuf);
-                lv_label_set_text(s_yAxisZeroLabel, "0");
+                char xMidBuf[12], xMaxBuf[12];
+                format_axis_value(maxCost * 0.5f, xMidBuf, sizeof(xMidBuf));
+                format_axis_value(maxCost, xMaxBuf, sizeof(xMaxBuf));
+                lv_label_set_text(s_xAxisMidLabel, xMidBuf);
+                lv_label_set_text(s_xAxisMaxLabel, xMaxBuf);
             }
         }
 
         clear_chart_canvas();
 
         float scaleMax = (maxCost > 0.001f) ? maxCost : 1.0f;
-        const int maxBarPx = (GCP_CHART_H - 2) - GCP_TOP_TICK_Y + 1; // 170 - 13 + 1 = 158px
-        const int barBaseY = GCP_CHART_H - 2; // sits immediately above 1px baseline at y=171
-        const int barWidth = 10;
 
-        int count = min((int)daily.size(), 10);
-        for (int i = 0; i < count; i++) {
-            JsonObjectConst d = daily[i];
+        // Render newest day on row 0 (top) down to oldest day on row count-1 (bottom)
+        for (int row = 0; row < GCP_MAX_DAYS; row++) {
+            if (row >= count) {
+                if (s_barDateLabels[row]) {
+                    lv_label_set_text(s_barDateLabels[row], "");
+                }
+                continue;
+            }
+
+            // Reverse order: row 0 -> daily[totalDays - 1] (today), row count-1 -> daily[startIdx]
+            JsonObjectConst d = daily[totalDays - 1 - row];
             float c = d["cost"] | 0.0f;
             const char* dateStr = d["date"] | "";
-            int xPos = 6 + (i * 14);
+            int yPos = GCP_ROW_START_Y + (row * GCP_ROW_PITCH);
 
             if (c > 0.001f && s_chartBuf) {
-                int totalBarH = max(4, (int)roundf((c / scaleMax) * maxBarPx));
-                if (totalBarH > maxBarPx) totalBarH = maxBarPx;
-                int barTopY = barBaseY - totalBarH + 1;
+                int totalBarW = max(4, (int)roundf((c / scaleMax) * GCP_MAX_BAR_W));
+                if (totalBarW > GCP_MAX_BAR_W) totalBarW = GCP_MAX_BAR_W;
+                int barRightX = GCP_BAR_START_X + totalBarW - 1;
 
                 // Extract per-service breakdown array "s": [svc0, svc1, svc2, svc3, other]
                 JsonArrayConst stackArr = d["s"].as<JsonArrayConst>();
@@ -510,31 +527,30 @@ static void render_current_project() {
                 }
 
                 if (segCount == 0 || segSum <= 0.001f) {
-                    // Fallback: single solid black bar
-                    draw_bar_segment(xPos, barWidth, barTopY, barBaseY, 0);
+                    draw_hbar_segment(GCP_BAR_START_X, barRightX, yPos, GCP_BAR_H, 0);
                 } else {
-                    // Draw stacked segments bottom-to-top (Top 1 at bottom -> Other at top)
-                    int curBottom = barBaseY;
+                    // Draw stacked segments left-to-right (Top 1 on left -> Other on right)
+                    int curLeft = GCP_BAR_START_X;
                     for (int s = 0; s < segCount; s++) {
-                        int segTop;
+                        int segRight;
                         if (s == segCount - 1) {
-                            segTop = barTopY;
+                            segRight = barRightX;
                         } else {
-                            int segH = max(2, (int)roundf((segVals[s] / segSum) * totalBarH));
-                            segTop = curBottom - segH + 1;
-                            if (segTop < barTopY) segTop = barTopY;
+                            int segW = max(3, (int)roundf((segVals[s] / segSum) * totalBarW));
+                            segRight = curLeft + segW - 1;
+                            if (segRight > barRightX) segRight = barRightX;
                         }
-                        draw_bar_segment(xPos, barWidth, segTop, curBottom, segPatterns[s]);
-                        curBottom = segTop - 1;
-                        if (curBottom < barTopY) break;
+                        draw_hbar_segment(curLeft, segRight, yPos, GCP_BAR_H, segPatterns[s]);
+                        curLeft = segRight + 1;
+                        if (curLeft > barRightX) break;
                     }
                 }
             }
 
-            if (s_barDateLabels[i]) {
+            if (s_barDateLabels[row]) {
                 char dBuf[8] = { 0 };
                 strncpy(dBuf, dateStr, 2);
-                lv_label_set_text(s_barDateLabels[i], dBuf[0] ? dBuf : dateStr);
+                lv_label_set_text(s_barDateLabels[row], dBuf[0] ? dBuf : dateStr);
             }
         }
 
@@ -569,9 +585,9 @@ void destroy_page_gcp() {
     s_forecastLabel     = nullptr;
     s_chartContainer    = nullptr;
     s_chartMaxLabel     = nullptr;
-    s_yAxisMaxLabel     = nullptr;
-    s_yAxisMidLabel     = nullptr;
-    s_yAxisZeroLabel    = nullptr;
+    s_xAxisZeroLabel    = nullptr;
+    s_xAxisMidLabel     = nullptr;
+    s_xAxisMaxLabel     = nullptr;
     s_chartCanvas       = nullptr;
 
     if (s_chartBuf) {
@@ -587,7 +603,7 @@ void destroy_page_gcp() {
             s_swatchBufs[i] = nullptr;
         }
     }
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < GCP_MAX_DAYS; i++) {
         s_barDateLabels[i] = nullptr;
     }
 }

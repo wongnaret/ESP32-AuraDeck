@@ -98,7 +98,7 @@ class TestGcpBillingService(unittest.TestCase):
         self.assertEqual(result["gross_cost_mtd"], 80.0)
         self.assertEqual(result["savings_mtd"], 25.0)
         self.assertTrue(result["is_live"])
-        self.assertEqual(len(result["daily_costs"]), 10)
+        self.assertEqual(len(result["daily_costs"]), 14)
         self.assertEqual(len(result["service_breakdown"]), 2)
         self.assertEqual(result["service_breakdown"][0]["service"], "Generative Language API")
         self.assertEqual(result["service_breakdown"][0]["cost"], 30.0)
@@ -233,7 +233,7 @@ class TestGcpBillingService(unittest.TestCase):
         self.assertEqual(fb["currency"], "USD")
         self.assertIn("cost_mtd", fb)
         self.assertIn("forecast_end_of_month", fb)
-        self.assertEqual(len(fb["daily_costs"]), 10)
+        self.assertEqual(len(fb["daily_costs"]), 14)
         self.assertEqual(len(fb["service_breakdown"]), 4)
 
 

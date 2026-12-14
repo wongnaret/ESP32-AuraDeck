@@ -202,7 +202,7 @@ This project is an ambient, low-power, reflective desk dashboard based on the **
     * **Month-End Forecast:** Linear run-rate estimate (`Est. End: 12.44 THB`).
     * **Top 4 Services Breakdown:** Spacious 2-line items (Line 1: full service name in `Montserrat 12`; Line 2: exact currency spend + net percentage in `Montserrat 12`, e.g. `2.94 THB (57%)`), each paired with a `10x10` 1-bit monochrome texture legend swatch (`Solid Black` → `50% Checkerboard` → `45° Diagonal Hatch` → `25% Stipple Dots`) matching the stacked bar chart. Unused slots are cleared and hidden when a project has fewer than 4 services.
   * **Right Zone (`188x238`):**
-    * **10-Day Stacked Daily Spend Bar Chart:** Rendered on a dynamically allocated `152x172` `lv_canvas` (freed on page exit) with an L-shaped Y/X axis, `Montserrat 10` right-aligned `Max / Mid / 0` Y-axis scale labels, subtle dotted horizontal 50%/100% guide lines, stacked per-service segments (`daily_costs[].s`: Top 1..4 + Hollow White `Other`), crisp 1px borders, single-line `Montserrat 10` Pacific-aligned date labels, and adaptive decimal `Max:` header.
+    * **14-Day Horizontal Stacked Daily Spend Bar Chart:** Rendered on a dynamically allocated `154x190` `lv_canvas` (freed on page exit) with newest day at top (`14` down to `01` along the Y-axis in `Montserrat 10`), an L-shaped Y/X axis, `Montserrat 10` X-axis cost scale labels (`0 / Mid / Max`) along the bottom, subtle vertical dotted 50%/100% guide lines, left-to-right stacked per-service segments (`daily_costs[].s`: Top 1..4 + Hollow White `Other`), crisp 1px borders, and adaptive decimal `Max:` header.
 
 ---
 

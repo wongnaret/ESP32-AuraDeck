@@ -71,7 +71,7 @@ def _get_configured_projects(profile_id: str) -> List[Dict[str, Any]]:
     return projects
 
 
-def _build_daily_costs(base_daily: float, days: int = 10) -> List[Dict[str, Any]]:
+def _build_daily_costs(base_daily: float, days: int = 14) -> List[Dict[str, Any]]:
     """Generates an array of daily costs for the last N days."""
     now = datetime.now()
     daily_list = []
@@ -204,13 +204,13 @@ def _compile_project_billing_from_records(
         else:
             service_breakdown.append({"service": "No billable usage", "cost": 0.0, "pct": 0})
 
-    # 10-day daily costs array (aligned to GCP Billing Pacific date) with compact per-service stack "s"
+    # 14-day daily costs array (aligned to GCP Billing Pacific date) with compact per-service stack "s"
     # Index 0..3 align with service_breakdown[0..3]; optional index 4 = Other services
     top_svc_names = [item["service"] for item in service_breakdown]
     top_svc_set = set(top_svc_names)
 
     daily_costs = []
-    for i in range(9, -1, -1):
+    for i in range(13, -1, -1):
         target_dt = now - timedelta(days=i)
         d_key = target_dt.strftime("%Y-%m-%d")
         d_label = target_dt.strftime("%d/%m")
@@ -261,7 +261,7 @@ def _compile_billing_account_and_projects(
     host_project_name: str,
     records: List[Dict[str, Any]],
     default_currency: str = "THB",
-    max_sub_projects: int = 5,
+    max_sub_projects: int = 4,
     now: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
     """Builds Page 1 (full Billing Account total) followed by per-project sub-pages."""
@@ -385,7 +385,7 @@ async def _fetch_bigquery_billing(
                 SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS net_cost
             FROM `{table_fqn}`
             WHERE invoice.month = FORMAT_DATE('%Y%m', CURRENT_DATE('America/Los_Angeles'))
-               OR DATE(usage_start_time, 'America/Los_Angeles') >= DATE_SUB(CURRENT_DATE('America/Los_Angeles'), INTERVAL 10 DAY)
+               OR DATE(usage_start_time, 'America/Los_Angeles') >= DATE_SUB(CURRENT_DATE('America/Los_Angeles'), INTERVAL 14 DAY)
             GROUP BY 1, 2, 3, 4, 5, 6
             ORDER BY usage_date ASC
             """
@@ -455,7 +455,7 @@ def _generate_fallback_project(project_id: str, project_name: str, currency: str
             "pct": s["pct"]
         })
 
-    daily_costs = _build_daily_costs(base_daily=daily_avg, days=10)
+    daily_costs = _build_daily_costs(base_daily=daily_avg, days=14)
     for d in daily_costs:
         dc = d["cost"]
         if dc > 0:
