@@ -2,31 +2,104 @@
  * @file page_gcp.cpp
  * @brief Source for Screen 7 (GCP Multi-Project Cloud Billing & Daily Forecast) of the AuraDeck dashboard.
  * Layout:
- * - Top: Project Name, Index Indicator [1/N], and Click-to-switch hint
- * - Left Zone: MTD Spend, Month-End Forecast, Top 4 Services breakdown
- * - Right Zone: 10-Day Daily Spend Bar Chart with Min/Max scaling
+ * - Top: Project/Scope Name, Index Indicator [1/N], and dynamic BOOT switch hint
+ * - Left Zone: MTD Spend, Month-End Forecast, Top 4 Services breakdown with 1-bit pattern legend swatches
+ * - Right Zone: 10-Day Stacked Daily Spend Bar Chart rendered on an lv_canvas using distinct 1-bit monochrome textures
  */
 
 #include "page_gcp.h"
 #include "ui/thai_reshaper.h"
 #include "ui/fonts/lv_font_prompt.h"
 #include <Arduino.h>
+#include <math.h>
 
-static lv_obj_t* s_projectTitleLabel = nullptr;
-static lv_obj_t* s_switchHintLabel   = nullptr;
-static lv_obj_t* s_mtdCostLabel      = nullptr;
-static lv_obj_t* s_forecastLabel     = nullptr;
-static lv_obj_t* s_serviceLabels[4]  = { nullptr };
+// Chart canvas geometry (inside Right Zone 188x216, pad_all=4 -> inner 180x208)
+static constexpr int GCP_CHART_W = 174;
+static constexpr int GCP_CHART_H = 150; // y=0..149; baseline sits at y=149, max bar height=140px
+static constexpr int GCP_SWATCH_SZ = 10;
 
-static lv_obj_t* s_chartContainer    = nullptr;
-static lv_obj_t* s_chartMaxLabel     = nullptr;
-static lv_obj_t* s_barObjects[10]    = { nullptr };
-static lv_obj_t* s_barDateLabels[10] = { nullptr };
+static lv_obj_t* s_projectTitleLabel  = nullptr;
+static lv_obj_t* s_switchHintLabel    = nullptr;
+static lv_obj_t* s_mtdCostLabel       = nullptr;
+static lv_obj_t* s_forecastLabel      = nullptr;
+static lv_obj_t* s_serviceLabels[4]   = { nullptr };
+static lv_obj_t* s_swatchCanvas[4]    = { nullptr };
+static lv_color_t* s_swatchBufs[4]    = { nullptr };
+
+static lv_obj_t* s_chartContainer     = nullptr;
+static lv_obj_t* s_chartMaxLabel      = nullptr;
+static lv_obj_t* s_chartCanvas        = nullptr;
+static lv_color_t* s_chartBuf         = nullptr;
+static lv_obj_t* s_barDateLabels[10]  = { nullptr };
 
 static int s_activeProjectIdx = 0;
 static DynamicJsonDocument* s_cachedGcpDoc = nullptr;
 
 static void render_current_project();
+
+/**
+ * 1-bit monochrome texture generator for up to 5 stacked service slots:
+ *   0 (Top 1): Solid Black (100% density)
+ *   1 (Top 2): 50% Checkerboard (Medium-Dark)
+ *   2 (Top 3): 45-deg Diagonal Stripes (33% density)
+ *   3 (Top 4): 25% Fine Stipple Dots (Light Grey)
+ *   4 (Other): Hollow White with crisp 1px black border (0% interior)
+ */
+static inline bool pattern_is_black(int patternIdx, int x, int y) {
+    switch (patternIdx) {
+        case 0: return true;
+        case 1: return ((x + y) & 1) == 0;
+        case 2: return ((x + y) % 3) == 0;
+        case 3: return ((x & 1) == 0) && ((y & 1) == 0);
+        default: return false;
+    }
+}
+
+static inline void canvas_set_px(lv_color_t* buf, int w, int h, int x, int y, bool isBlack) {
+    if (!buf || x < 0 || x >= w || y < 0 || y >= h) return;
+    buf[y * w + x] = isBlack ? lv_color_black() : lv_color_white();
+}
+
+static void draw_legend_swatch(int idx) {
+    if (idx < 0 || idx >= 4 || !s_swatchBufs[idx] || !s_swatchCanvas[idx]) return;
+    lv_color_t* buf = s_swatchBufs[idx];
+    for (int y = 0; y < GCP_SWATCH_SZ; y++) {
+        for (int x = 0; x < GCP_SWATCH_SZ; x++) {
+            bool isBorder = (x == 0 || x == GCP_SWATCH_SZ - 1 || y == 0 || y == GCP_SWATCH_SZ - 1);
+            bool px = isBorder ? true : pattern_is_black(idx, x, y);
+            canvas_set_px(buf, GCP_SWATCH_SZ, GCP_SWATCH_SZ, x, y, px);
+        }
+    }
+    lv_obj_invalidate(s_swatchCanvas[idx]);
+}
+
+static void draw_bar_segment(int x0, int barW, int yTop, int yBottom, int patternIdx) {
+    if (!s_chartBuf || yTop > yBottom) return;
+    if (yTop < 0) yTop = 0;
+    if (yBottom >= GCP_CHART_H) yBottom = GCP_CHART_H - 1;
+    int x1 = x0 + barW - 1;
+
+    for (int y = yTop; y <= yBottom; y++) {
+        for (int x = x0; x <= x1; x++) {
+            bool isEdge = (x == x0 || x == x1 || y == yTop);
+            bool px = isEdge ? true : pattern_is_black(patternIdx, x, y);
+            canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, y, px);
+        }
+    }
+}
+
+static void clear_chart_canvas() {
+    if (!s_chartBuf) return;
+    lv_color_t white = lv_color_white();
+    int total = GCP_CHART_W * GCP_CHART_H;
+    for (int i = 0; i < total; i++) {
+        s_chartBuf[i] = white;
+    }
+    // Crisp horizontal baseline along bottom of canvas
+    for (int x = 0; x < GCP_CHART_W; x++) {
+        canvas_set_px(s_chartBuf, GCP_CHART_W, GCP_CHART_H, x, GCP_CHART_H - 1, true);
+    }
+}
 
 void create_page_gcp(lv_obj_t* parent) {
     // Reset static pointers
@@ -36,11 +109,12 @@ void create_page_gcp(lv_obj_t* parent) {
     s_forecastLabel     = nullptr;
     s_chartContainer    = nullptr;
     s_chartMaxLabel     = nullptr;
+    s_chartCanvas       = nullptr;
     for (int i = 0; i < 4; i++) {
         s_serviceLabels[i] = nullptr;
+        s_swatchCanvas[i]  = nullptr;
     }
     for (int i = 0; i < 10; i++) {
-        s_barObjects[i] = nullptr;
         s_barDateLabels[i] = nullptr;
     }
 
@@ -53,7 +127,7 @@ void create_page_gcp(lv_obj_t* parent) {
     lv_obj_set_width(s_projectTitleLabel, 250);
     lv_label_set_long_mode(s_projectTitleLabel, LV_LABEL_LONG_DOT);
     lv_obj_align(s_projectTitleLabel, LV_ALIGN_TOP_LEFT, 14, 6);
-    lv_label_set_text(s_projectTitleLabel, "GCP [1/1]: AuraDeck Prod");
+    lv_label_set_text(s_projectTitleLabel, "GCP [1/1]: All Billing");
 
     s_switchHintLabel = lv_label_create(parent);
     lv_obj_set_style_text_font(s_switchHintLabel, &lv_font_montserrat_12, 0);
@@ -82,12 +156,12 @@ void create_page_gcp(lv_obj_t* parent) {
     lv_obj_set_style_text_font(s_mtdCostLabel, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(s_mtdCostLabel, lv_color_black(), 0);
     lv_obj_align(s_mtdCostLabel, LV_ALIGN_TOP_LEFT, 4, 18);
-    lv_label_set_text(s_mtdCostLabel, "14,250 MTD");
+    lv_label_set_text(s_mtdCostLabel, "-- THB");
 
     s_forecastLabel = lv_label_create(leftBox);
     lv_obj_set_style_text_font(s_forecastLabel, &lv_font_montserrat_12, 0);
     lv_obj_align(s_forecastLabel, LV_ALIGN_TOP_LEFT, 4, 48);
-    lv_label_set_text(s_forecastLabel, "Est. Month-End: 18,500");
+    lv_label_set_text(s_forecastLabel, "Est. End: --");
 
     lv_obj_t* lSep = lv_line_create(leftBox);
     static lv_point_t l_sep_pts[] = { {4, 68}, {168, 68} };
@@ -100,24 +174,31 @@ void create_page_gcp(lv_obj_t* parent) {
     lv_obj_align(svcHdr, LV_ALIGN_TOP_LEFT, 4, 74);
     lv_label_set_text(svcHdr, "Top Services Breakdown");
 
-    const char* defaultSvcs[] = {
-        "1. Compute Engine: 45%",
-        "2. BigQuery & AI: 25%",
-        "3. Cloud Run/GKE: 20%",
-        "4. Cloud Storage: 10%"
-    };
-
     for (int i = 0; i < 4; i++) {
+        // 10x10 1-bit textured legend swatch matching the stacked bar pattern
+        if (s_swatchBufs[i]) {
+            lv_mem_free(s_swatchBufs[i]);
+            s_swatchBufs[i] = nullptr;
+        }
+        s_swatchBufs[i] = (lv_color_t*)lv_mem_alloc(LV_CANVAS_BUF_SIZE_TRUE_COLOR(GCP_SWATCH_SZ, GCP_SWATCH_SZ));
+        if (s_swatchBufs[i]) {
+            s_swatchCanvas[i] = lv_canvas_create(leftBox);
+            lv_canvas_set_buffer(s_swatchCanvas[i], s_swatchBufs[i], GCP_SWATCH_SZ, GCP_SWATCH_SZ, LV_IMG_CF_TRUE_COLOR);
+            lv_obj_align(s_swatchCanvas[i], LV_ALIGN_TOP_LEFT, 4, 96 + (i * 26));
+            draw_legend_swatch(i);
+            lv_obj_add_flag(s_swatchCanvas[i], LV_OBJ_FLAG_HIDDEN);
+        }
+
         s_serviceLabels[i] = lv_label_create(leftBox);
         lv_obj_set_style_text_font(s_serviceLabels[i], &lv_font_montserrat_12, 0);
-        lv_obj_set_width(s_serviceLabels[i], 168);
+        lv_obj_set_width(s_serviceLabels[i], 152);
         lv_label_set_long_mode(s_serviceLabels[i], LV_LABEL_LONG_DOT);
-        lv_obj_align(s_serviceLabels[i], LV_ALIGN_TOP_LEFT, 4, 94 + (i * 26));
-        lv_label_set_text(s_serviceLabels[i], defaultSvcs[i]);
+        lv_obj_align(s_serviceLabels[i], LV_ALIGN_TOP_LEFT, 18, 94 + (i * 26));
+        lv_label_set_text(s_serviceLabels[i], "");
     }
 
     // ==========================================
-    // Right Zone: 10-Day Daily Spend Bar Chart (188x216)
+    // Right Zone: 10-Day Stacked Daily Spend Bar Chart (188x216)
     // ==========================================
     s_chartContainer = lv_obj_create(parent);
     lv_obj_set_size(s_chartContainer, 188, 216);
@@ -137,37 +218,29 @@ void create_page_gcp(lv_obj_t* parent) {
     s_chartMaxLabel = lv_label_create(s_chartContainer);
     lv_obj_set_style_text_font(s_chartMaxLabel, &lv_font_montserrat_12, 0);
     lv_obj_align(s_chartMaxLabel, LV_ALIGN_TOP_RIGHT, -4, 2);
-    lv_label_set_text(s_chartMaxLabel, "Max: 600");
+    lv_label_set_text(s_chartMaxLabel, "Max: --");
 
-    // Baseline Line for Bar Chart
-    lv_obj_t* baseLine = lv_line_create(s_chartContainer);
-    static lv_point_t base_pts[] = { {4, 175}, {174, 175} };
-    lv_line_set_points(baseLine, base_pts, 2);
-    lv_obj_set_style_line_width(baseLine, 1, 0);
-    lv_obj_set_style_line_color(baseLine, lv_color_black(), 0);
+    // Stacked bar canvas (allocated on page entry, freed on page exit — Rule 5)
+    if (s_chartBuf) {
+        lv_mem_free(s_chartBuf);
+        s_chartBuf = nullptr;
+    }
+    s_chartBuf = (lv_color_t*)lv_mem_alloc(LV_CANVAS_BUF_SIZE_TRUE_COLOR(GCP_CHART_W, GCP_CHART_H));
+    if (s_chartBuf) {
+        s_chartCanvas = lv_canvas_create(s_chartContainer);
+        lv_canvas_set_buffer(s_chartCanvas, s_chartBuf, GCP_CHART_W, GCP_CHART_H, LV_IMG_CF_TRUE_COLOR);
+        lv_obj_align(s_chartCanvas, LV_ALIGN_TOP_LEFT, 2, 25);
+        clear_chart_canvas();
+        lv_obj_invalidate(s_chartCanvas);
+    }
 
-    // 10 Bars and Date Labels
-    // Available chart height = 140px (from y=25 to y=175)
-    // Bar width = 11px, gap = 6px -> total width = 10 * 17 = 170px
+    // 10 Date Labels below canvas baseline
     for (int i = 0; i < 10; i++) {
         int xPos = 4 + (i * 17);
-
-        // Bar Object (black filled rectangle)
-        s_barObjects[i] = lv_obj_create(s_chartContainer);
-        lv_obj_set_size(s_barObjects[i], 11, 40 + (i * 5)); // Initial placeholder height
-        lv_obj_set_style_radius(s_barObjects[i], 2, 0);
-        lv_obj_set_style_bg_color(s_barObjects[i], lv_color_black(), 0);
-        lv_obj_set_style_border_width(s_barObjects[i], 0, 0);
-        lv_obj_set_style_pad_all(s_barObjects[i], 0, 0);
-        lv_obj_clear_flag(s_barObjects[i], LV_OBJ_FLAG_SCROLLABLE);
-        // Align to bottom baseline
-        lv_obj_align(s_barObjects[i], LV_ALIGN_TOP_LEFT, xPos, 175 - (40 + i * 5));
-
-        // Date label below bar
         s_barDateLabels[i] = lv_label_create(s_chartContainer);
         lv_obj_set_style_text_font(s_barDateLabels[i], &lv_font_montserrat_12, 0);
         lv_obj_align(s_barDateLabels[i], LV_ALIGN_TOP_LEFT, xPos - 2, 180);
-        lv_label_set_text_fmt(s_barDateLabels[i], "%d", (11 + i) % 31);
+        lv_label_set_text(s_barDateLabels[i], "--");
     }
 
     // Render initial cached project if exists
@@ -181,7 +254,6 @@ static void render_current_project() {
     JsonVariantConst data = s_cachedGcpDoc->as<JsonVariantConst>();
 
     JsonArrayConst projects = data["projects"].as<JsonArrayConst>();
-    int total = data["total_projects"] | 0;
     if (projects.isNull() || projects.size() == 0) {
         return;
     }
@@ -231,7 +303,7 @@ static void render_current_project() {
         lv_label_set_text(s_forecastLabel, fBuf);
     }
 
-    // 3. Top Services Breakdown (clear unused slots when switching between projects)
+    // 3. Top Services Breakdown + matching pattern legend swatches
     JsonArrayConst svcs = proj["service_breakdown"].as<JsonArrayConst>();
     for (int i = 0; i < 4; i++) {
         if (!s_serviceLabels[i]) continue;
@@ -243,20 +315,26 @@ static void render_current_project() {
 
             char sBuf[64];
             if (strcmp(curr, "USD") == 0) {
-                snprintf(sBuf, sizeof(sBuf), "%d. %s: %d%% ($%.2f)", i + 1, sName, pct, sCost);
+                snprintf(sBuf, sizeof(sBuf), "%s: %d%% ($%.2f)", sName, pct, sCost);
             } else {
-                snprintf(sBuf, sizeof(sBuf), "%d. %s: %d%%", i + 1, sName, pct);
+                snprintf(sBuf, sizeof(sBuf), "%s: %d%%", sName, pct);
             }
             lv_label_set_text(s_serviceLabels[i], sBuf);
+            if (s_swatchCanvas[i]) {
+                lv_obj_clear_flag(s_swatchCanvas[i], LV_OBJ_FLAG_HIDDEN);
+                draw_legend_swatch(i);
+            }
         } else {
             lv_label_set_text(s_serviceLabels[i], "");
+            if (s_swatchCanvas[i]) {
+                lv_obj_add_flag(s_swatchCanvas[i], LV_OBJ_FLAG_HIDDEN);
+            }
         }
     }
 
-    // 4. Daily Cost Bar Chart (10 Bars)
+    // 4. Stacked Daily Cost Bar Chart (10 Bars on 1-bit textured lv_canvas)
     JsonArrayConst daily = proj["daily_costs"].as<JsonArrayConst>();
     if (!daily.isNull() && daily.size() > 0) {
-        // Find true max cost for scaling
         float maxCost = 0.0f;
         for (JsonObjectConst d : daily) {
             float c = d["cost"] | 0.0f;
@@ -277,31 +355,78 @@ static void render_current_project() {
             lv_label_set_text(s_chartMaxLabel, mBuf);
         }
 
+        clear_chart_canvas();
+
         float scaleMax = (maxCost > 0.001f) ? maxCost : 1.0f;
+        const int maxBarPx = 136;
+        const int barBaseY = GCP_CHART_H - 2; // sits immediately above 1px baseline at y=149
+        const int barWidth = 11;
+
         int count = min((int)daily.size(), 10);
         for (int i = 0; i < count; i++) {
             JsonObjectConst d = daily[i];
             float c = d["cost"] | 0.0f;
             const char* dateStr = d["date"] | "";
+            int xPos = 2 + (i * 17);
 
-            // Zero-cost days sit flush (1px) on the baseline; non-zero bars scale up to 125px
-            int barHeight = (c <= 0.001f) ? 1 : max(4, (int)((c / scaleMax) * 125.0f));
-            int xPos = 4 + (i * 17);
+            if (c > 0.001f && s_chartBuf) {
+                int totalBarH = max(4, (int)roundf((c / scaleMax) * maxBarPx));
+                if (totalBarH > maxBarPx) totalBarH = maxBarPx;
+                int barTopY = barBaseY - totalBarH + 1;
 
-            if (s_barObjects[i]) {
-                lv_obj_set_size(s_barObjects[i], 11, barHeight);
-                lv_obj_align(s_barObjects[i], LV_ALIGN_TOP_LEFT, xPos, 175 - barHeight);
-            }
-            if (s_barDateLabels[i]) {
-                // Show day e.g. "14"
-                const char* dayOnly = dateStr;
-                if (strlen(dateStr) >= 2) {
-                    dayOnly = dateStr; // e.g. "14/08" -> show first 2 chars
+                // Extract per-service breakdown array "s": [svc0, svc1, svc2, svc3, other]
+                JsonArrayConst stackArr = d["s"].as<JsonArrayConst>();
+                int segPatterns[5];
+                float segVals[5];
+                int segCount = 0;
+                float segSum = 0.0f;
+
+                if (!stackArr.isNull()) {
+                    int idx = 0;
+                    for (JsonVariantConst v : stackArr) {
+                        if (idx >= 5) break;
+                        float sv = v | 0.0f;
+                        if (sv > 0.001f) {
+                            segPatterns[segCount] = idx;
+                            segVals[segCount] = sv;
+                            segSum += sv;
+                            segCount++;
+                        }
+                        idx++;
+                    }
                 }
+
+                if (segCount == 0 || segSum <= 0.001f) {
+                    // Fallback: single solid black bar
+                    draw_bar_segment(xPos, barWidth, barTopY, barBaseY, 0);
+                } else {
+                    // Draw stacked segments bottom-to-top (Top 1 at bottom -> Other at top)
+                    int curBottom = barBaseY;
+                    for (int s = 0; s < segCount; s++) {
+                        int segTop;
+                        if (s == segCount - 1) {
+                            segTop = barTopY;
+                        } else {
+                            int segH = max(2, (int)roundf((segVals[s] / segSum) * totalBarH));
+                            segTop = curBottom - segH + 1;
+                            if (segTop < barTopY) segTop = barTopY;
+                        }
+                        draw_bar_segment(xPos, barWidth, segTop, curBottom, segPatterns[s]);
+                        curBottom = segTop - 1;
+                        if (curBottom < barTopY) break;
+                    }
+                }
+            }
+
+            if (s_barDateLabels[i]) {
                 char dBuf[8] = { 0 };
                 strncpy(dBuf, dateStr, 2);
                 lv_label_set_text(s_barDateLabels[i], dBuf[0] ? dBuf : dateStr);
             }
+        }
+
+        if (s_chartCanvas) {
+            lv_obj_invalidate(s_chartCanvas);
         }
     }
 }
@@ -331,11 +456,21 @@ void destroy_page_gcp() {
     s_forecastLabel     = nullptr;
     s_chartContainer    = nullptr;
     s_chartMaxLabel     = nullptr;
+    s_chartCanvas       = nullptr;
+
+    if (s_chartBuf) {
+        lv_mem_free(s_chartBuf);
+        s_chartBuf = nullptr;
+    }
     for (int i = 0; i < 4; i++) {
         s_serviceLabels[i] = nullptr;
+        s_swatchCanvas[i]  = nullptr;
+        if (s_swatchBufs[i]) {
+            lv_mem_free(s_swatchBufs[i]);
+            s_swatchBufs[i] = nullptr;
+        }
     }
     for (int i = 0; i < 10; i++) {
-        s_barObjects[i] = nullptr;
         s_barDateLabels[i] = nullptr;
     }
 }

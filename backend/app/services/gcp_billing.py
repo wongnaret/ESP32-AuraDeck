@@ -141,6 +141,7 @@ def _compile_project_billing_from_records(
 
     # Map daily costs by YYYY-MM-DD (signed sum; clamped after aggregation)
     daily_map: Dict[str, float] = {}
+    daily_service_map: Dict[str, Dict[str, float]] = {}
 
     for rec in records:
         rec_date = str(rec.get("usage_date", ""))
@@ -168,6 +169,8 @@ def _compile_project_billing_from_records(
 
         # Daily spend map (keep signed sum so same-day credits properly offset usage)
         daily_map[rec_date] = daily_map.get(rec_date, 0.0) + net
+        day_svcs = daily_service_map.setdefault(rec_date, {})
+        day_svcs[svc] = day_svcs.get(svc, 0.0) + net
 
     mtd_net = round(max(0.0, mtd_net), 2)
     mtd_gross = round(max(0.0, mtd_gross), 2)
@@ -201,17 +204,39 @@ def _compile_project_billing_from_records(
         else:
             service_breakdown.append({"service": "No billable usage", "cost": 0.0, "pct": 0})
 
-    # 10-day daily costs array (aligned to GCP Billing Pacific date)
+    # 10-day daily costs array (aligned to GCP Billing Pacific date) with compact per-service stack "s"
+    # Index 0..3 align with service_breakdown[0..3]; optional index 4 = Other services
+    top_svc_names = [item["service"] for item in service_breakdown]
+    top_svc_set = set(top_svc_names)
+
     daily_costs = []
     for i in range(9, -1, -1):
         target_dt = now - timedelta(days=i)
         d_key = target_dt.strftime("%Y-%m-%d")
         d_label = target_dt.strftime("%d/%m")
         d_cost = round(max(0.0, daily_map.get(d_key, 0.0)), 2)
-        daily_costs.append({
+        entry: Dict[str, Any] = {
             "date": d_label,
-            "cost": d_cost
-        })
+            "cost": d_cost,
+        }
+        if d_cost > 0.0 and d_key in daily_service_map:
+            day_svcs = daily_service_map[d_key]
+            # Preserve index alignment 0..3 with service_breakdown, index 4 for Other
+            stack = [0.0, 0.0, 0.0, 0.0]
+            for idx, svc_name in enumerate(top_svc_names[:4]):
+                stack[idx] = round(max(0.0, day_svcs.get(svc_name, 0.0)), 2)
+            other_cost = round(
+                sum(max(0.0, val) for s_name, val in day_svcs.items() if s_name not in top_svc_set),
+                2,
+            )
+            if other_cost > 0.0:
+                stack.append(other_cost)
+            # Trim trailing zeros to keep MQTT payload compact
+            while stack and stack[-1] <= 0.0:
+                stack.pop()
+            if stack:
+                entry["s"] = stack
+        daily_costs.append(entry)
 
     return {
         "project_id": project_id,
@@ -431,6 +456,10 @@ def _generate_fallback_project(project_id: str, project_name: str, currency: str
         })
 
     daily_costs = _build_daily_costs(base_daily=daily_avg, days=10)
+    for d in daily_costs:
+        dc = d["cost"]
+        if dc > 0:
+            d["s"] = [round(dc * s["pct"] / 100.0, 2) for s in services]
 
     return {
         "project_id": project_id,

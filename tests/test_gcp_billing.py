@@ -126,7 +126,7 @@ class TestGcpBillingService(unittest.TestCase):
                 "net_cost": -47.39,
             },
             {
-                "usage_date": "2026-12-11",
+                "usage_date": "2026-12-12",
                 "invoice_month": "202612",
                 "service_name": "Gemini API",
                 "currency": "THB",
@@ -135,7 +135,7 @@ class TestGcpBillingService(unittest.TestCase):
                 "net_cost": 2.03,
             },
             {
-                "usage_date": "2026-12-11",
+                "usage_date": "2026-12-12",
                 "invoice_month": "202612",
                 "service_name": "Cloud Interconnect",
                 "currency": "THB",
@@ -152,6 +152,13 @@ class TestGcpBillingService(unittest.TestCase):
         self.assertEqual(result["service_breakdown"][1]["service"], "Gemini API")
         self.assertEqual(result["service_breakdown"][2]["service"], "Cloud Run")
         self.assertEqual(result["service_breakdown"][2]["cost"], 0.06)
+
+        # Verify stacked daily breakdown "s" on Dec 12 aligns with Top 1/2/3 order
+        day12 = next(d for d in result["daily_costs"] if d["date"] == "12/12")
+        self.assertIn("s", day12)
+        self.assertEqual(day12["cost"], 4.93)
+        self.assertEqual(day12["s"][0], 2.90)  # Cloud Interconnect (pattern 0: solid)
+        self.assertEqual(day12["s"][1], 2.03)  # Gemini API (pattern 1: 50% checkerboard)
 
     def test_compile_billing_account_and_projects_subpages(self):
         """Page 1 must be full 'All Billing' followed by per-project sub-pages sorted by spend."""
