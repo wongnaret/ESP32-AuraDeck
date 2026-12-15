@@ -6,11 +6,13 @@
 #include "network_manager.h"
 #include "config.h"
 #include "screen_rotator.h"
+#include "power_manager.h"
 #include "ui/ui_manager.h"
 
 // External global references
 extern UIManager g_ui;
 extern ScreenRotator g_rotator;
+extern PowerManager g_power;
 extern bool g_isSpotifyPlaying;
 
 // Singleton pointer for the static callback routing
@@ -169,6 +171,7 @@ void AuraNetworkManager::connectMqtt() {
                 m_mqttClient.subscribe("auradeck/gcp");
                 m_mqttClient.subscribe("auradeck/weather");
                 m_mqttClient.subscribe("auradeck/display_config");
+                m_mqttClient.subscribe("auradeck/health");
                 Serial.println("📬 Subscribed to generic AuraDeck topics (unpaired/dev mode).");
             }
         } else {
@@ -193,7 +196,7 @@ void AuraNetworkManager::subscribeDeviceTopics(const char* mac) {
 
     // Unsubscribe from generic per-profile topics so "default" profile messages
     // cannot overwrite this paired device's real profile data
-    const char* genericPerProfile[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "analytics", "weather", "display_config" };
+    const char* genericPerProfile[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "analytics", "weather", "display_config", "health" };
     for (const char* svc : genericPerProfile) {
         char gTopic[48];
         snprintf(gTopic, sizeof(gTopic), "auradeck/%s", svc);
@@ -201,7 +204,7 @@ void AuraNetworkManager::subscribeDeviceTopics(const char* mac) {
     }
 
     // Subscribe to per-device MAC-addressed production topics as per API.md
-    const char* services[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "antigravity", "weather", "time_sync", "display_config" };
+    const char* services[] = { "spotify", "calendar", "todos", "stocks", "ga4", "gcp", "antigravity", "weather", "time_sync", "display_config", "health" };
     for (const char* svc : services) {
         char topic[64];
         snprintf(topic, sizeof(topic), "auradeck/device/%s/%s", mac, svc);
@@ -437,6 +440,15 @@ void AuraNetworkManager::handleMqttMessage(const char* topic, JsonVariantConst d
     }
     else if (strcmp(service, "display_config") == 0) {
         g_rotator.applyConfig(data);
+        if (data.containsKey("quiet_hours")) {
+            g_power.applyConfig(data["quiet_hours"]);
+        }
+        return;
+    }
+    else if (strcmp(service, "health") == 0) {
+        int errorCount = data["error_count"] | 0;
+        g_ui.setIntegrationAlert(errorCount > 0, errorCount);
+        Serial.printf("  🩺 Integration Health: errors=%d\n", errorCount);
         return;
     }
 

@@ -90,7 +90,7 @@ Lists all non-hidden Google Calendars (Primary, Shared, Subscribed) accessible v
     ```
 
 #### `GET /api/v1/profile/rotation` & `POST /api/v1/profile/rotation`
-Retrieves or updates the ESP32 Screen Auto-Rotate configuration and immediately publishes it as a retained MQTT message to `auradeck/device/{mac}/display_config` (and `auradeck/display_config` for the default profile).
+Retrieves or updates the ESP32 Screen Auto-Rotate configuration and immediately publishes the full retained `display_config` (including `quiet_hours` and `meeting_alert`) to `auradeck/device/{mac}/display_config` (and `auradeck/display_config` for the default profile).
 *   **Payload (`application/json`):**
     ```json
     {
@@ -101,6 +101,28 @@ Retrieves or updates the ESP32 Screen Auto-Rotate configuration and immediately 
       "skip_idle_spotify": true
     }
     ```
+
+#### `GET /api/v1/profile/display-features` & `POST /api/v1/profile/display-features`
+Retrieves or updates **Quiet Hours (ESP32 Deep Sleep)** and **Pre-Meeting Calendar Alert** settings, publishing the merged `display_config` payload via retained MQTT.
+*   **Payload (`application/json`):**
+    ```json
+    {
+      "quiet_hours": {
+        "enabled": false,
+        "start": "22:00",
+        "end": "07:00",
+        "wake_idle_mins": 15,
+        "message": "Quiet Hours"
+      },
+      "meeting_alert": {
+        "enabled": true,
+        "lead_mins": 10
+      }
+    }
+    ```
+
+#### `GET /api/v1/health/integrations`
+Returns live integration health status (`ok`, `warning`, `error`, `unconfigured`) for `mqtt`, `google`, `spotify`, `ga4`, `gcp`, and `antigravity`. Whenever status changes, the backend also publishes a compact summary (`{"overall", "error_count", "warning_count", "failed"}`) to `auradeck/device/{mac}/health` for the ESP32 header alert badge (`!`).
 
 #### `POST /api/profiles/{profile_id}/upload-secrets`
 Accepts a JSON upload of OAuth client secrets or legacy single-project Service Account credentials.

@@ -15,14 +15,18 @@ void ScreenRotator::begin() {
     m_enabled         = m_prefs.getBool("enabled", true);
     m_intervalSecs    = m_prefs.getUInt("interval", 120);
     m_idlePauseSecs   = m_prefs.getUInt("idle_pause", 300);
-    m_pagesMask       = m_prefs.getUChar("pages_mask", 0xFF);
-    m_skipIdleSpotify = m_prefs.getBool("skip_spot", true);
+    m_pagesMask            = m_prefs.getUChar("pages_mask", 0xFF);
+    m_skipIdleSpotify      = m_prefs.getBool("skip_spot", true);
+    m_meetingAlertEnabled  = m_prefs.getBool("ma_enabled", true);
+    m_meetingAlertLeadMins = m_prefs.getUShort("ma_lead", 10);
     m_prefs.end();
 
     // Clamp loaded values for safety
     if (m_intervalSecs < 15) m_intervalSecs = 15;
     if (m_intervalSecs > 3600) m_intervalSecs = 3600;
     if (m_idlePauseSecs > 3600) m_idlePauseSecs = 3600;
+    if (m_meetingAlertLeadMins < 1) m_meetingAlertLeadMins = 1;
+    if (m_meetingAlertLeadMins > 60) m_meetingAlertLeadMins = 60;
 
     m_lastRotateMs = millis();
     m_lastInteractionMs = 0;
@@ -40,6 +44,8 @@ void ScreenRotator::saveToNvs() {
     m_prefs.putUInt("idle_pause", m_idlePauseSecs);
     m_prefs.putUChar("pages_mask", m_pagesMask);
     m_prefs.putBool("skip_spot", m_skipIdleSpotify);
+    m_prefs.putBool("ma_enabled", m_meetingAlertEnabled);
+    m_prefs.putUShort("ma_lead", m_meetingAlertLeadMins);
     m_prefs.end();
 }
 
@@ -73,6 +79,18 @@ void ScreenRotator::applyConfig(JsonVariantConst data) {
             }
         }
         m_pagesMask = mask;
+    }
+    if (data.containsKey("meeting_alert") && data["meeting_alert"].is<JsonObjectConst>()) {
+        JsonObjectConst ma = data["meeting_alert"].as<JsonObjectConst>();
+        if (ma.containsKey("enabled")) {
+            m_meetingAlertEnabled = ma["enabled"] | true;
+        }
+        if (ma.containsKey("lead_mins")) {
+            int lm = ma["lead_mins"] | 10;
+            if (lm < 1) lm = 1;
+            if (lm > 60) lm = 60;
+            m_meetingAlertLeadMins = (uint16_t)lm;
+        }
     }
 
     saveToNvs();

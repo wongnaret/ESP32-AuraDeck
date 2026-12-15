@@ -27,6 +27,17 @@ from app.services.google_auth import (
     DEFAULT_POLLING_INTERVALS,
     get_profile_screen_rotation,
     normalize_screen_rotation,
+    get_profile_quiet_hours,
+    normalize_quiet_hours,
+    get_profile_meeting_alert,
+    normalize_meeting_alert,
+    get_profile_display_config,
+)
+from app.services.health_tracker import (
+    record_service_health,
+    get_profile_health_summary,
+    build_esp32_health_payload,
+    should_publish_esp32_health,
 )
 from app.services.spotify import get_spotify_currently_playing
 from app.services.google_api import get_google_calendar_and_tasks, get_google_task_lists, get_google_calendars
@@ -145,6 +156,25 @@ class ScreenRotationUpdateRequest(BaseModel):
     idle_pause_secs: Optional[int] = None
     pages: Optional[List[int]] = None
     skip_idle_spotify: Optional[bool] = None
+
+
+class QuietHoursConfigModel(BaseModel):
+    enabled: Optional[bool] = None
+    start: Optional[str] = None
+    end: Optional[str] = None
+    wake_idle_mins: Optional[int] = None
+    message: Optional[str] = None
+
+
+class MeetingAlertConfigModel(BaseModel):
+    enabled: Optional[bool] = None
+    lead_mins: Optional[int] = None
+
+
+class DisplayFeaturesUpdateRequest(BaseModel):
+    profile_id: Optional[str] = None
+    quiet_hours: Optional[QuietHoursConfigModel] = None
+    meeting_alert: Optional[MeetingAlertConfigModel] = None
 
 class Ga4TestRequest(BaseModel):
     property_id: str
@@ -318,7 +348,8 @@ def on_startup():
         trigger_analytics_polling(force=True)
         trigger_antigravity_polling(force=True)
         for p in list_all_profiles():
-            publish_display_rotation_config(p["id"], get_profile_screen_rotation(p["id"]))
+            publish_display_rotation_config(p["id"], get_profile_display_config(p["id"]))
+            publish_profile_health(p["id"], force=True)
     except Exception as e:
         logger.error(f"Error running initial data poll on startup: {e}")
 
@@ -348,6 +379,23 @@ def run_async_safe(coro):
     else:
         return asyncio.run(coro)
 
+def publish_profile_health(profile_id: str, mappings: Optional[Dict[str, Any]] = None, force: bool = False) -> None:
+    """Publishes compact integration health status to ESP32 displays when state changes."""
+    try:
+        g_cfg = ProfileTokenManager(profile_id, "Google").has_credentials()
+        s_cfg = ProfileTokenManager(profile_id, "Spotify").has_credentials()
+        payload = build_esp32_health_payload(
+            profile_id=profile_id,
+            mqtt_connected=mqtt_service.connected,
+            google_configured=g_cfg,
+            spotify_configured=s_cfg,
+        )
+        if should_publish_esp32_health(profile_id, payload, force=force):
+            _publish_profile_service_payload("health", profile_id, payload, mappings)
+    except Exception as e:
+        logger.error(f"Error publishing health status for profile '{profile_id}': {e}")
+
+
 def trigger_spotify_polling():
     """Polls Spotify currently-playing for all active profiles and publishes to paired devices."""
     try:
@@ -358,6 +406,11 @@ def trigger_spotify_polling():
             mgr = ProfileTokenManager(pid, "Spotify")
             if mgr.has_credentials():
                 data = run_async_safe(get_spotify_currently_playing(pid))
+                if isinstance(data, dict) and data.get("error"):
+                    record_service_health(pid, "spotify", "error", str(data.get("error")))
+                else:
+                    msg = "Playing" if (isinstance(data, dict) and data.get("is_playing")) else "Idle"
+                    record_service_health(pid, "spotify", "ok", msg)
                 
                 # Publish to all devices paired to this profile
                 for mac, m_data in mappings.items():
@@ -367,6 +420,7 @@ def trigger_spotify_polling():
                 # Legacy support for default topic
                 if pid == "default":
                     mqtt_service.publish("auradeck/spotify", data)
+                publish_profile_health(pid, mappings)
     except Exception as e:
         logger.error(f"Error in background Spotify poller: {e}")
 
@@ -402,6 +456,17 @@ def trigger_calendar_polling(target_profile_id: Optional[str] = None, force: boo
                         _publish_profile_service_payload("todos", pid, data.get("todos", []), mappings)
                     else:
                         logger.warning(f"⚠️ [Tasks] Poll failed for profile '{pid}' — skipping MQTT publish to preserve retained data.")
+
+                    if cal_ok and todos_ok:
+                        ev_cnt = len(data.get("calendar", {}).get("events", []))
+                        t_cnt = len(data.get("todos", []))
+                        record_service_health(pid, "google", "ok", f"{ev_cnt} events, {t_cnt} tasks")
+                    elif cal_ok or todos_ok:
+                        record_service_health(pid, "google", "warning", "Partial sync (Calendar or Tasks failed)")
+                    else:
+                        record_service_health(pid, "google", "error", "Google OAuth token expired or API unreachable")
+
+                    publish_profile_health(pid, mappings)
 
                     if cal_ok or todos_ok:
                         logger.info(f"📅 [Calendar/Tasks] Polled profile '{pid}' (cal_ok={cal_ok}, todos_ok={todos_ok}, interval: {intervals.get('tasks_calendar_mins')}m)")
@@ -497,6 +562,13 @@ def trigger_ga4_polling(target_profile_id: Optional[str] = None, force: bool = F
                 LAST_POLL_TIMESTAMPS.setdefault(pid, {})["ga4"] = now
                 data = run_async_safe(get_ga4_analytics(pid))
                 _publish_profile_service_payload("ga4", pid, data, mappings)
+                props = data.get("properties", []) if isinstance(data, dict) else []
+                live_props = [pr for pr in props if not pr.get("is_demo")]
+                if live_props:
+                    record_service_health(pid, "ga4", "ok", f"Live ({len(live_props)} prop)")
+                else:
+                    record_service_health(pid, "ga4", "warning", "Demo / no live GA4 property")
+                publish_profile_health(pid, mappings)
                 logger.info(f"📈 [GA4 Analytics] Polled profile '{pid}' (interval: {intervals.get('ga4_mins', 15)}m)")
     except Exception as e:
         logger.error(f"Error in background GA4 poller: {e}")
@@ -520,6 +592,13 @@ def trigger_gcp_billing_polling(target_profile_id: Optional[str] = None, force: 
                 LAST_POLL_TIMESTAMPS.setdefault(pid, {})["gcp_billing"] = now
                 data = run_async_safe(get_gcp_multi_project_billing(pid))
                 _publish_profile_service_payload("gcp", pid, data, mappings)
+                projs = data.get("projects", []) if isinstance(data, dict) else []
+                live_projs = [pr for pr in projs if pr.get("is_live")]
+                if live_projs:
+                    record_service_health(pid, "gcp", "ok", f"BigQuery Live ({len(live_projs)} views)")
+                else:
+                    record_service_health(pid, "gcp", "warning", "Fallback / BigQuery export pending")
+                publish_profile_health(pid, mappings)
                 logger.info(f"☁️ [GCP Billing] Polled profile '{pid}' (interval: {intervals.get('gcp_mins', 30)}m)")
     except Exception as e:
         logger.error(f"Error in background GCP Billing poller: {e}")
@@ -571,6 +650,12 @@ def trigger_antigravity_polling(force: bool = False):
             mappings = load_device_mappings()
             for mac in mappings:
                 mqtt_service.publish(f"auradeck/device/{mac}/antigravity", data)
+
+            ag_status = "ok" if (isinstance(data, dict) and data.get("models")) else "warning"
+            ag_msg = f"{len(data.get('models', []))} models synced" if ag_status == "ok" else "No Antigravity data yet"
+            for p in list_all_profiles():
+                record_service_health(p["id"], "antigravity", ag_status, ag_msg)
+                publish_profile_health(p["id"], mappings)
     except Exception as e:
         logger.error(f"Error in background Antigravity poller: {e}")
 
@@ -815,20 +900,95 @@ def api_get_profile_config(profile_id: str, active_profile_id: Optional[str] = C
         "weather_location_name": settings_data.get("weather_location_name", ""),
         "polling_intervals": get_profile_polling_intervals(profile_id),
         "screen_rotation": get_profile_screen_rotation(profile_id),
+        "quiet_hours": get_profile_quiet_hours(profile_id),
+        "meeting_alert": get_profile_meeting_alert(profile_id),
     }
 
 
 def publish_display_rotation_config(profile_id: str, rotation_cfg: Dict[str, Any]) -> None:
-    """Publishes retained screen auto-rotation config to all paired ESP32 screens for a profile."""
+    """Publishes retained display_config (rotation + quiet_hours + meeting_alert) to all paired ESP32 screens."""
     try:
+        full_cfg = dict(rotation_cfg)
+        if "quiet_hours" not in full_cfg:
+            full_cfg["quiet_hours"] = get_profile_quiet_hours(profile_id)
+        if "meeting_alert" not in full_cfg:
+            full_cfg["meeting_alert"] = get_profile_meeting_alert(profile_id)
         mappings = load_device_mappings()
         for mac, m_data in mappings.items():
             if m_data.get("profile_id") == profile_id:
-                mqtt_service.publish(f"auradeck/device/{mac}/display_config", rotation_cfg, retain=True)
+                mqtt_service.publish(f"auradeck/device/{mac}/display_config", full_cfg, retain=True)
         if profile_id == "default":
-            mqtt_service.publish("auradeck/display_config", rotation_cfg, retain=True)
+            mqtt_service.publish("auradeck/display_config", full_cfg, retain=True)
     except Exception as e:
         logger.error(f"Error publishing display_config for profile '{profile_id}': {e}")
+
+
+@app.get("/api/v1/health/integrations")
+def api_get_integrations_health(
+    profile_id: Optional[str] = Query(None),
+    active_profile_id: Optional[str] = Cookie(None),
+):
+    """Returns live integration health status badges for the dashboard."""
+    pid = profile_id or active_profile_id or "default"
+    g_cfg = ProfileTokenManager(pid, "Google").has_credentials()
+    s_cfg = ProfileTokenManager(pid, "Spotify").has_credentials()
+    return get_profile_health_summary(
+        profile_id=pid,
+        mqtt_connected=mqtt_service.connected,
+        google_configured=g_cfg,
+        spotify_configured=s_cfg,
+    )
+
+
+@app.get("/api/v1/profile/display-features")
+def api_get_display_features(
+    profile_id: Optional[str] = Query(None),
+    active_profile_id: Optional[str] = Cookie(None),
+):
+    """Retrieves Quiet Hours (Deep Sleep) and Pre-Meeting Alert settings for a profile."""
+    pid = profile_id or active_profile_id or "default"
+    return {
+        "profile_id": pid,
+        "quiet_hours": get_profile_quiet_hours(pid),
+        "meeting_alert": get_profile_meeting_alert(pid),
+    }
+
+
+@app.post("/api/v1/profile/display-features")
+def api_save_display_features(
+    req: DisplayFeaturesUpdateRequest,
+    active_profile_id: Optional[str] = Cookie(None),
+):
+    """Saves Quiet Hours & Pre-Meeting Alert settings and publishes updated display_config via MQTT."""
+    pid = req.profile_id or active_profile_id or "default"
+    prof_settings = load_profile_settings(pid)
+
+    qh_norm = get_profile_quiet_hours(pid)
+    ma_norm = get_profile_meeting_alert(pid)
+
+    if req.quiet_hours is not None:
+        qh_updates = req.quiet_hours.dict(exclude_unset=True)
+        qh_norm = normalize_quiet_hours({**qh_norm, **qh_updates})
+        prof_settings["quiet_hours"] = qh_norm
+
+    if req.meeting_alert is not None:
+        ma_updates = req.meeting_alert.dict(exclude_unset=True)
+        ma_norm = normalize_meeting_alert({**ma_norm, **ma_updates})
+        prof_settings["meeting_alert"] = ma_norm
+
+    save_profile_settings(pid, prof_settings)
+    full_cfg = get_profile_screen_rotation(pid)
+    full_cfg["quiet_hours"] = qh_norm
+    full_cfg["meeting_alert"] = ma_norm
+    publish_display_rotation_config(pid, full_cfg)
+
+    return {
+        "status": "success",
+        "message": "Display features (Quiet Hours & Pre-Meeting Alert) saved and synced to ESP32!",
+        "profile_id": pid,
+        "quiet_hours": qh_norm,
+        "meeting_alert": ma_norm,
+    }
 
 
 @app.get("/api/v1/profile/rotation")
@@ -1515,7 +1675,35 @@ async def api_manual_sync(service: str, active_profile_id: Optional[str] = Cooki
                     mqtt_service.publish(f"auradeck/device/{mac}/calendar", res.get("calendar", {}))
             else:
                 mqtt_service.publish(f"auradeck/device/{mac}/{service}", data)
-                
+
+    # Update Integration Health tracker immediately on manual sync
+    if service in ("calendar", "todos"):
+        c_ok = res.get("calendar_ok", True)
+        t_ok = res.get("todos_ok", True)
+        if c_ok and t_ok:
+            record_service_health(pid, "google", "ok", f"{len(res.get('calendar', {}).get('events', []))} events, {len(res.get('todos', []))} tasks")
+        elif c_ok or t_ok:
+            record_service_health(pid, "google", "warning", "Partial sync (Calendar or Tasks failed)")
+        else:
+            record_service_health(pid, "google", "error", "Google OAuth token expired or API unreachable")
+    elif service == "spotify":
+        if isinstance(data, dict) and data.get("error"):
+            record_service_health(pid, "spotify", "error", str(data.get("error")))
+        else:
+            record_service_health(pid, "spotify", "ok", "Playing" if (isinstance(data, dict) and data.get("is_playing")) else "Idle")
+    elif service == "ga4":
+        props = data.get("properties", []) if isinstance(data, dict) else []
+        live_props = [pr for pr in props if not pr.get("is_demo")]
+        record_service_health(pid, "ga4", "ok" if live_props else "warning", f"Live ({len(live_props)} prop)" if live_props else "Demo mode")
+    elif service == "gcp":
+        projs = data.get("projects", []) if isinstance(data, dict) else []
+        live_projs = [pr for pr in projs if pr.get("is_live")]
+        record_service_health(pid, "gcp", "ok" if live_projs else "warning", f"BigQuery Live ({len(live_projs)} views)" if live_projs else "Fallback mode")
+    elif service == "antigravity":
+        ag_ok = isinstance(data, dict) and bool(data.get("models"))
+        record_service_health(pid, "antigravity", "ok" if ag_ok else "warning", f"{len(data.get('models', []))} models synced" if ag_ok else "No data")
+
+    publish_profile_health(pid, mappings)
     return data
 
 

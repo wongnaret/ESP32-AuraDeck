@@ -132,6 +132,29 @@ async function loadProfileConfig() {
                 cb.checked = activePages.includes(parseInt(cb.value, 10));
             });
         }
+
+        // Populate Quiet Hours & Pre-Meeting Alert controls (avoid overwriting while user is typing)
+        const activeId = document.activeElement ? document.activeElement.id : '';
+        if (data.quiet_hours) {
+            const qh = data.quiet_hours;
+            const qEn = document.getElementById('quiet-hours-enabled');
+            const qStart = document.getElementById('quiet-start');
+            const qEnd = document.getElementById('quiet-end');
+            const qIdle = document.getElementById('quiet-wake-idle-mins');
+            const qMsg = document.getElementById('quiet-message');
+            if (qEn && activeId !== 'quiet-hours-enabled') qEn.checked = !!qh.enabled;
+            if (qStart && qh.start && activeId !== 'quiet-start') qStart.value = qh.start;
+            if (qEnd && qh.end && activeId !== 'quiet-end') qEnd.value = qh.end;
+            if (qIdle && qh.wake_idle_mins && activeId !== 'quiet-wake-idle-mins') qIdle.value = String(qh.wake_idle_mins);
+            if (qMsg && qh.message !== undefined && activeId !== 'quiet-message') qMsg.value = qh.message;
+        }
+        if (data.meeting_alert) {
+            const ma = data.meeting_alert;
+            const mEn = document.getElementById('meeting-alert-enabled');
+            const mLead = document.getElementById('meeting-alert-lead-mins');
+            if (mEn && activeId !== 'meeting-alert-enabled') mEn.checked = ma.enabled !== false;
+            if (mLead && ma.lead_mins && activeId !== 'meeting-alert-lead-mins') mLead.value = String(ma.lead_mins);
+        }
     } catch (err) {
         console.error("Failed to load profile configuration: ", err);
     }
@@ -267,6 +290,95 @@ async function saveScreenRotation() {
     } catch (err) {
         console.error(err);
         showToast("Network error saving rotation settings.", false);
+    }
+}
+
+// Integration Health Status Bar
+async function loadIntegrationHealth(showFeedback = false) {
+    const container = document.getElementById('integration-health-pills');
+    if (!container) return;
+
+    const labels = {
+        mqtt: 'MQTT',
+        google: 'Google',
+        spotify: 'Spotify',
+        ga4: 'GA4',
+        gcp: 'GCP Billing',
+        antigravity: 'Antigravity',
+    };
+
+    const colorMap = {
+        ok: { dot: '#10b981', bg: 'rgba(16, 185, 129, 0.12)', border: 'rgba(16, 185, 129, 0.35)', text: '#a7f3d0' },
+        warning: { dot: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)', border: 'rgba(245, 158, 11, 0.35)', text: '#fde68a' },
+        error: { dot: '#ef4444', bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.45)', text: '#fecaca' },
+        unconfigured: { dot: '#6b7280', bg: 'rgba(107, 114, 128, 0.12)', border: 'rgba(107, 114, 128, 0.3)', text: '#9ca3af' },
+    };
+
+    try {
+        const res = await fetch(`/api/v1/health/integrations?profile_id=${encodeURIComponent(profileId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const services = data.services || {};
+        container.innerHTML = '';
+
+        Object.keys(labels).forEach(key => {
+            const info = services[key] || { status: 'unconfigured', message: 'Unknown' };
+            const style = colorMap[info.status] || colorMap.unconfigured;
+            const pill = document.createElement('span');
+            const lastOkStr = info.last_ok_at ? `\nLast OK: ${info.last_ok_at}` : '';
+            pill.title = `${labels[key]}: ${info.message || info.status}${lastOkStr}`;
+            pill.style.cssText = `display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:0.78rem;font-weight:500;background:${style.bg};border:1px solid ${style.border};color:${style.text};cursor:help;`;
+            const dot = document.createElement('span');
+            dot.style.cssText = `width:7px;height:7px;border-radius:50%;background:${style.dot};display:inline-block;`;
+            const text = document.createElement('span');
+            const statusText = info.status === 'error' ? 'ERR' : (info.status === 'ok' ? 'OK' : (info.status === 'unconfigured' ? 'OFF' : 'WARN'));
+            text.textContent = `${labels[key]}: ${statusText}`;
+            pill.appendChild(dot);
+            pill.appendChild(text);
+            container.appendChild(pill);
+        });
+
+        if (showFeedback) {
+            showToast(data.error_count > 0 ? `⚠️ ${data.error_count} integration(s) need attention!` : "✅ All integrations checked.");
+        }
+    } catch (err) {
+        console.error("Failed to fetch integration health:", err);
+    }
+}
+
+// Quiet Hours & Pre-Meeting Alert Configuration
+async function saveDisplayFeatures() {
+    const quiet_hours = {
+        enabled: document.getElementById('quiet-hours-enabled')?.checked ?? false,
+        start: document.getElementById('quiet-start')?.value || '22:00',
+        end: document.getElementById('quiet-end')?.value || '07:00',
+        wake_idle_mins: parseInt(document.getElementById('quiet-wake-idle-mins')?.value || '15', 10),
+        message: (document.getElementById('quiet-message')?.value || 'Quiet Hours').trim(),
+    };
+    const meeting_alert = {
+        enabled: document.getElementById('meeting-alert-enabled')?.checked ?? true,
+        lead_mins: parseInt(document.getElementById('meeting-alert-lead-mins')?.value || '10', 10),
+    };
+
+    try {
+        const res = await fetch('/api/v1/profile/display-features', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                profile_id: profileId,
+                quiet_hours,
+                meeting_alert,
+            })
+        });
+        const data = await res.json();
+        if (res.ok) {
+            showToast("🌙 Quiet Hours & Pre-Meeting Alert saved & synced to ESP32!");
+        } else {
+            showToast(data.detail || "Failed to save display features.", false);
+        }
+    } catch (err) {
+        console.error(err);
+        showToast("Network error saving display features.", false);
     }
 }
 
@@ -413,6 +525,7 @@ async function updateSelectedTaskLists() {
 // Initial Dashboard Loading Routine
 async function initializeDashboard() {
     await loadProfileConfig();
+    await loadIntegrationHealth();
     if (typeof loadGa4Properties === 'function') await loadGa4Properties();
     if (typeof loadGcpProjects === 'function') await loadGcpProjects();
     if (typeof loadPairedDevices === 'function') await loadPairedDevices();
@@ -426,6 +539,7 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Polling states periodically (Rule 5)
     setInterval(loadProfileConfig, 15000);
+    setInterval(loadIntegrationHealth, 15000);
     if (typeof loadPairedDevices === 'function') setInterval(loadPairedDevices, 15000);
     if (typeof fetchAPStatus === 'function') setInterval(fetchAPStatus, 15000);
 });

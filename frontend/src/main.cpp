@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <WiFi.h>
+#include <esp_sleep.h>
 #include "config.h"
 #include "drivers/display_st7305.h"
 #include "drivers/shtc3_sensor.h"
@@ -14,6 +15,7 @@
 #include "network_manager.h"
 #include "pairing_manager.h"
 #include "screen_rotator.h"
+#include "power_manager.h"
 #include "ui/ui_manager.h"
 #include "ui/pages/page_pairing.h"
 #include "ui/pages/page_spotify.h"
@@ -27,8 +29,15 @@ KeyButton          g_bootButton(PIN_BOOT_BUTTON); // Context-aware Action button
 AuraNetworkManager g_network;
 UIManager          g_ui;
 PairingManager     g_pairing; ///< TV-style pairing manager
-ScreenRotator      g_rotator; ///< Smart auto-rotation manager
+ScreenRotator      g_rotator; ///< Smart auto-rotation & meeting alert manager
+PowerManager       g_power;   ///< Quiet Hours & Deep Sleep power manager
 bool               g_isSpotifyPlaying = false; ///< Updated live by MQTT spotify handler
+
+// Pre-Meeting Alert State
+bool g_meetingAlertActive          = false;
+char g_activeMeetingKey[128]       = { 0 };
+char g_activeMeetingBanner[128]    = { 0 };
+char g_dismissedMeetingKey[128]    = { 0 };
 
 // In-Memory UI State Variables
 int g_currentPageIndex = 0;
@@ -114,6 +123,14 @@ void setup() {
     Serial.println("🌀 Welcome to ESP32-S3 AuraDeck Smart Terminal Core");
     Serial.println("==========================================================");
 
+    // 1.1 Release any LCD GPIO holds from Deep Sleep and detect wake cause BEFORE display init
+    esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+    bool wokenByButton = (wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1);
+    if (wakeCause != ESP_SLEEP_WAKEUP_UNDEFINED) {
+        Serial.printf("🌅 Woke from Deep Sleep (cause=%d, button=%d)\n", (int)wakeCause, (int)wokenByButton);
+    }
+    g_power.begin(wokenByButton);
+
     // 2. Initialize Custom High-Performance ST7305 Display & LVGL UI Manager FIRST
     // This allows us to draw live progress and diagnostic reports directly on-screen
     if (g_display.begin()) {
@@ -195,6 +212,13 @@ void loop() {
     if (g_pageChanged && !g_isPairingMode) {
         g_pageChanged = false;
         g_rotator.notifyUserInteraction();
+        g_power.notifyUserInteraction();
+        if (g_meetingAlertActive) {
+            strncpy(g_dismissedMeetingKey, g_activeMeetingKey, sizeof(g_dismissedMeetingKey) - 1);
+            g_dismissedMeetingKey[sizeof(g_dismissedMeetingKey) - 1] = '\0';
+            g_meetingAlertActive = false;
+            g_ui.setCalendarAlertBanner(nullptr);
+        }
         g_lastGa4CycleTime = now;
         g_lastGcpCycleTime = now;
         Serial.printf("🔄 Screen Event: Active UI page rotated to Page [%d/%d].\n",
@@ -209,6 +233,14 @@ void loop() {
     if (g_actionTriggered && !g_isPairingMode) {
         g_actionTriggered = false;
         g_rotator.notifyUserInteraction();
+        g_power.notifyUserInteraction();
+        if (g_meetingAlertActive && g_currentPageIndex == 4) {
+            strncpy(g_dismissedMeetingKey, g_activeMeetingKey, sizeof(g_dismissedMeetingKey) - 1);
+            g_dismissedMeetingKey[sizeof(g_dismissedMeetingKey) - 1] = '\0';
+            g_meetingAlertActive = false;
+            g_ui.setCalendarAlertBanner(nullptr);
+            lv_refr_now(nullptr);
+        }
         Serial.printf("⚡ Action Button (BOOT) triggered on Page %d\n", g_currentPageIndex);
         
         if (g_currentPageIndex == 4) {
@@ -398,26 +430,78 @@ void loop() {
         g_ui.cycleGcpProject();
     }
 
-    // 7a. Smart ambient Screen Auto-Rotate (respects manual KEY/BOOT idle pause & idle Spotify skip)
-    int nextAutoPage = g_rotator.tick(now, g_currentPageIndex, TOTAL_PAGES, g_isPairingMode, g_isSpotifyPlaying);
-    if (nextAutoPage >= 0 && nextAutoPage < TOTAL_PAGES) {
-        g_currentPageIndex = nextAutoPage;
-        g_lastGa4CycleTime = now;
-        g_lastGcpCycleTime = now;
-        Serial.printf("🔄 [Auto-Rotate] Advancing to Page [%d/%d]\n", g_currentPageIndex + 1, TOTAL_PAGES);
-        g_ui.showPage(g_currentPageIndex);
+    // 7a. Smart ambient Screen Auto-Rotate (paused while a Pre-Meeting Alert is active)
+    if (!g_meetingAlertActive) {
+        int nextAutoPage = g_rotator.tick(now, g_currentPageIndex, TOTAL_PAGES, g_isPairingMode, g_isSpotifyPlaying);
+        if (nextAutoPage >= 0 && nextAutoPage < TOTAL_PAGES) {
+            g_currentPageIndex = nextAutoPage;
+            g_lastGa4CycleTime = now;
+            g_lastGcpCycleTime = now;
+            Serial.printf("🔄 [Auto-Rotate] Advancing to Page [%d/%d]\n", g_currentPageIndex + 1, TOTAL_PAGES);
+            g_ui.showPage(g_currentPageIndex);
+        }
     }
 
-    // 8. Print physical clock telemetry to Serial Console every 10 seconds
+    // 8. Periodic 10-second check: Pre-Meeting Alert, Quiet Hours Deep Sleep, & RTC diagnostics
     if (now - g_lastTimePrintTime >= 10000) {
         g_lastTimePrintTime = now;
 
+        DateTime dt = g_rtc.now();
         String currentTime = g_rtc.getFormattedTime();
         String currentDate = g_rtc.getFormattedDate();
         
         Serial.printf("⏰ Hardware RTC Status: %s %s | WiFi Active: %s | Page: %d\n", 
                       currentDate.c_str(), currentTime.c_str(), 
                       g_network.isConnected() ? "YES" : "NO", g_currentPageIndex);
+
+        // 8a. Pre-Meeting Calendar Alert check
+        if (!g_isPairingMode && g_rotator.isMeetingAlertEnabled()) {
+            char banner[128] = { 0 };
+            char evKey[128]  = { 0 };
+            bool hasUpcoming = g_ui.checkUpcomingMeeting(
+                dt, g_rotator.getMeetingAlertLeadMins(),
+                banner, sizeof(banner), evKey, sizeof(evKey)
+            );
+            if (hasUpcoming && strcmp(evKey, g_dismissedMeetingKey) != 0) {
+                bool changed = (!g_meetingAlertActive ||
+                                strcmp(evKey, g_activeMeetingKey) != 0 ||
+                                strcmp(banner, g_activeMeetingBanner) != 0);
+                if (changed) {
+                    strncpy(g_activeMeetingKey, evKey, sizeof(g_activeMeetingKey) - 1);
+                    g_activeMeetingKey[sizeof(g_activeMeetingKey) - 1] = '\0';
+                    strncpy(g_activeMeetingBanner, banner, sizeof(g_activeMeetingBanner) - 1);
+                    g_activeMeetingBanner[sizeof(g_activeMeetingBanner) - 1] = '\0';
+                    g_meetingAlertActive = true;
+                    g_ui.setCalendarAlertBanner(g_activeMeetingBanner);
+                    if (g_currentPageIndex != 4) {
+                        g_currentPageIndex = 4;
+                        g_ui.showPage(4);
+                    } else {
+                        lv_refr_now(nullptr);
+                    }
+                    Serial.printf("🔔 [Meeting Alert] %s\n", g_activeMeetingBanner);
+                }
+            } else if (g_meetingAlertActive) {
+                g_meetingAlertActive = false;
+                g_activeMeetingKey[0] = '\0';
+                g_activeMeetingBanner[0] = '\0';
+                g_ui.setCalendarAlertBanner(nullptr);
+                if (g_currentPageIndex == 4) {
+                    lv_refr_now(nullptr);
+                }
+                Serial.println("🔔 [Meeting Alert] Cleared (meeting started or window passed).");
+            }
+        } else if (g_meetingAlertActive) {
+            g_meetingAlertActive = false;
+            g_ui.setCalendarAlertBanner(nullptr);
+        }
+
+        // 8b. Quiet Hours Deep Sleep check
+        uint32_t sleepSecs = 0;
+        if (g_power.shouldEnterDeepSleep(dt, now, g_isPairingMode, sleepSecs)) {
+            g_power.enterDeepSleep(g_display, g_ui, sleepSecs);
+            // Execution halts here until timer or KEY button wakes the ESP32-S3
+        }
     }
 
     // Yield control to background ESP32 Core tasks (prevents WDT resets)

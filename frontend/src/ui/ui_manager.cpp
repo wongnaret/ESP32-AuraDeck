@@ -4,6 +4,8 @@
  */
 
 #include "ui_manager.h"
+#include "ui/thai_reshaper.h"
+#include "ui/fonts/lv_font_prompt.h"
 #include "ui/pages/page_home.h"
 #include "ui/pages/page_antigravity.h"
 #include "ui/pages/page_stocks.h"
@@ -159,6 +161,21 @@ void UIManager::createPersistentHeader() {
     lv_obj_set_style_text_font(m_headerTitleLabel, &lv_font_montserrat_12, 0);
     lv_obj_align(m_headerTitleLabel, LV_ALIGN_LEFT_MID, 38, 0);
     lv_label_set_text(m_headerTitleLabel, "AuraDeck");
+
+    // Integration Health Warning Badge — hidden unless an external API reports an error
+    m_headerHealthAlertLabel = lv_label_create(m_topHeaderContainer);
+    lv_obj_set_style_text_font(m_headerHealthAlertLabel, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_bg_color(m_headerHealthAlertLabel, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(m_headerHealthAlertLabel, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(m_headerHealthAlertLabel, lv_color_white(), 0);
+    lv_obj_set_style_radius(m_headerHealthAlertLabel, 3, 0);
+    lv_obj_set_style_pad_hor(m_headerHealthAlertLabel, 4, 0);
+    lv_obj_set_style_pad_ver(m_headerHealthAlertLabel, 1, 0);
+    lv_obj_align(m_headerHealthAlertLabel, LV_ALIGN_RIGHT_MID, -184, 0);
+    lv_label_set_text(m_headerHealthAlertLabel, "!");
+    if (!m_hasIntegrationError) {
+        lv_obj_add_flag(m_headerHealthAlertLabel, LV_OBJ_FLAG_HIDDEN);
+    }
 
     // Temperature — right side (x=-135)
     m_headerSensorLabel = lv_label_create(m_topHeaderContainer);
@@ -468,5 +485,153 @@ void UIManager::showDashboard() {
     replayCachedData(0);
 
     Serial.println("🎉 Pairing complete! Transitioned to interactive dashboard.");
+}
+
+void UIManager::setIntegrationAlert(bool hasError, int errorCount) {
+    m_hasIntegrationError = hasError;
+    m_integrationErrorCount = errorCount;
+    if (!m_headerHealthAlertLabel) return;
+    if (hasError && errorCount > 0) {
+        char buf[12];
+        if (errorCount > 1) {
+            snprintf(buf, sizeof(buf), "!%d", errorCount);
+        } else {
+            snprintf(buf, sizeof(buf), "!");
+        }
+        lv_label_set_text(m_headerHealthAlertLabel, buf);
+        lv_obj_clear_flag(m_headerHealthAlertLabel, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(m_headerHealthAlertLabel, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void UIManager::drawQuietSleepScreen(const char* message, const char* wakeTimeStr) {
+    // Destroy active page cleanly before wiping screen for static sleep card
+    switch (m_currentPageIndex) {
+        case 0: destroy_page_home();        break;
+        case 1: destroy_page_antigravity(); break;
+        case 2: destroy_page_stocks();      break;
+        case 3: destroy_page_todos();       break;
+        case 4: destroy_page_calendar();    break;
+        case 5: destroy_page_spotify();     break;
+        case 6: destroy_page_ga4();         break;
+        case 7: destroy_page_gcp();         break;
+        default: break;
+    }
+
+    lv_obj_t* scr = lv_scr_act();
+    lv_obj_clean(scr);
+    lv_obj_set_style_bg_color(scr, lv_color_white(), 0);
+
+    // Outer subtle border frame matching boot aesthetic
+    lv_obj_t* frame = lv_obj_create(scr);
+    lv_obj_set_size(frame, 376, 276);
+    lv_obj_align(frame, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_bg_color(frame, lv_color_white(), 0);
+    lv_obj_set_style_border_color(frame, lv_color_black(), 0);
+    lv_obj_set_style_border_width(frame, 1, 0);
+    lv_obj_set_style_radius(frame, 8, 0);
+    lv_obj_clear_flag(frame, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* brand = lv_label_create(frame);
+    lv_obj_set_style_text_font(brand, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(brand, lv_color_black(), 0);
+    lv_obj_align(brand, LV_ALIGN_TOP_MID, 0, 26);
+    lv_label_set_text(brand, "A U R A D E C K");
+
+    lv_obj_t* msgLbl = lv_label_create(frame);
+    lv_obj_set_style_text_font(msgLbl, &lv_font_prompt_24, 0);
+    lv_obj_set_style_text_color(msgLbl, lv_color_black(), 0);
+    lv_obj_set_style_text_align(msgLbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(msgLbl, 340);
+    lv_label_set_long_mode(msgLbl, LV_LABEL_LONG_WRAP);
+    lv_obj_align(msgLbl, LV_ALIGN_CENTER, 0, -18);
+    String reshapedMsg = ThaiReshaper::reshape((message && message[0]) ? message : "Quiet Hours");
+    lv_label_set_text(msgLbl, reshapedMsg.c_str());
+
+    // Thin horizontal separator
+    lv_obj_t* sep = lv_obj_create(frame);
+    lv_obj_set_size(sep, 160, 1);
+    lv_obj_set_style_bg_color(sep, lv_color_black(), 0);
+    lv_obj_set_style_border_width(sep, 0, 0);
+    lv_obj_set_style_pad_all(sep, 0, 0);
+    lv_obj_align(sep, LV_ALIGN_CENTER, 0, 22);
+
+    lv_obj_t* wakeLbl = lv_label_create(frame);
+    lv_obj_set_style_text_font(wakeLbl, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(wakeLbl, lv_color_black(), 0);
+    lv_obj_align(wakeLbl, LV_ALIGN_CENTER, 0, 48);
+    char wBuf[48];
+    snprintf(wBuf, sizeof(wBuf), "Sleeping until %s", (wakeTimeStr && wakeTimeStr[0]) ? wakeTimeStr : "07:00");
+    lv_label_set_text(wakeLbl, wBuf);
+
+    lv_obj_t* hintLbl = lv_label_create(frame);
+    lv_obj_set_style_text_font(hintLbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(hintLbl, lv_color_black(), 0);
+    lv_obj_align(hintLbl, LV_ALIGN_BOTTOM_MID, 0, -20);
+    lv_label_set_text(hintLbl, "Press KEY button to wake");
+}
+
+bool UIManager::checkUpcomingMeeting(const DateTime& rtcNow, int leadMins,
+                                     char* outBanner, size_t bannerLen,
+                                     char* outEventKey, size_t keyLen) {
+    // Cache index 1 stores `auradeck/calendar`
+    if (m_dataCache[1] == nullptr || rtcNow.year() < 2024 || leadMins <= 0) {
+        return false;
+    }
+
+    JsonVariantConst cal = m_dataCache[1]->as<JsonVariantConst>();
+    JsonArrayConst events = cal["events"].as<JsonArrayConst>();
+    if (events.isNull() || events.size() == 0) {
+        return false;
+    }
+
+    char todayIso[16];
+    snprintf(todayIso, sizeof(todayIso), "%04d-%02d-%02d", rtcNow.year(), rtcNow.month(), rtcNow.day());
+    int nowMins = rtcNow.hour() * 60 + rtcNow.minute();
+
+    int bestMinsUntil = 9999;
+    const char* bestTitle = nullptr;
+    const char* bestTime = nullptr;
+    const char* bestDate = nullptr;
+
+    for (JsonObjectConst ev : events) {
+        bool isAllDay = ev["is_all_day"] | false;
+        if (isAllDay) continue;
+
+        const char* evDate = ev["date"] | "";
+        bool isToday = ev["is_today"] | false;
+        if (evDate[0] != '\0') {
+            if (strcmp(evDate, todayIso) != 0) continue;
+        } else if (!isToday) {
+            continue;
+        }
+
+        const char* timeStr = ev["time"] | "";
+        int evH = -1, evM = -1;
+        if (sscanf(timeStr, "%d:%d", &evH, &evM) != 2 || evH < 0 || evH > 23 || evM < 0 || evM > 59) {
+            continue;
+        }
+
+        int minsUntil = (evH * 60 + evM) - nowMins;
+        if (minsUntil >= 1 && minsUntil <= leadMins && minsUntil < bestMinsUntil) {
+            bestMinsUntil = minsUntil;
+            bestTitle = ev["title"] | "Meeting";
+            bestTime = timeStr;
+            bestDate = (evDate[0] != '\0') ? evDate : todayIso;
+        }
+    }
+
+    if (bestTitle != nullptr) {
+        snprintf(outBanner, bannerLen, "NEXT IN %dM: %s", bestMinsUntil, bestTitle);
+        snprintf(outEventKey, keyLen, "%s|%s|%s", bestDate, bestTime, bestTitle);
+        return true;
+    }
+
+    return false;
+}
+
+void UIManager::setCalendarAlertBanner(const char* bannerText) {
+    set_calendar_meeting_alert(bannerText);
 }
 

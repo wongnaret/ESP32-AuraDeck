@@ -7,6 +7,7 @@
 
 #include <lvgl.h>
 #include <ArduinoJson.h>
+#include <RTClib.h>
 #include "drivers/display_st7305.h"
 
 // Number of MQTT services that cache data for page replay
@@ -91,6 +92,28 @@ public:
     void showPairingPage(const char* pin, const char* gatewayIp);
 
     /**
+     * @brief Shows or hides the compact integration health alert badge (!) in the persistent header.
+     */
+    void setIntegrationAlert(bool hasError, int errorCount = 0);
+
+    /**
+     * @brief Renders a minimalist static text screen prior to entering Quiet Hours Deep Sleep.
+     */
+    void drawQuietSleepScreen(const char* message, const char* wakeTimeStr);
+
+    /**
+     * @brief Checks cached Calendar events for a non-all-day meeting starting within `leadMins`.
+     */
+    bool checkUpcomingMeeting(const DateTime& rtcNow, int leadMins,
+                              char* outBanner, size_t bannerLen,
+                              char* outEventKey, size_t keyLen);
+
+    /**
+     * @brief Sets or clears the Pre-Meeting Alert banner on Screen 4 (Calendar).
+     */
+    void setCalendarAlertBanner(const char* bannerText);
+
+    /**
      * @brief Transitions from pairing screen to the main interactive dashboard (Page 0).
      */
     void showDashboard();
@@ -110,8 +133,11 @@ private:
     lv_obj_t* m_headerTimeLabel     = nullptr;  ///< HH:MM clock (right side)
     lv_obj_t* m_headerSensorLabel   = nullptr;  ///< Temperature reading
     lv_obj_t* m_headerBatteryLabel  = nullptr;  ///< Battery status & percentage
-    lv_obj_t* m_headerWifiIconLabel = nullptr;  ///< WiFi symbol (LV_SYMBOL_WIFI)
-    lv_obj_t* m_headerMqttDotLabel  = nullptr;  ///< MQTT broker dot indicator
+    lv_obj_t* m_headerWifiIconLabel    = nullptr;  ///< WiFi symbol (LV_SYMBOL_WIFI)
+    lv_obj_t* m_headerMqttDotLabel     = nullptr;  ///< MQTT broker dot indicator
+    lv_obj_t* m_headerHealthAlertLabel = nullptr;  ///< Compact (!) badge when any backend integration errors
+    bool      m_hasIntegrationError    = false;
+    int       m_integrationErrorCount  = 0;
 
     int m_currentPageIndex = 0;
 

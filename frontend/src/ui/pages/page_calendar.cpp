@@ -27,6 +27,9 @@ static lv_obj_t* s_calGridContainer   = nullptr;
 static lv_obj_t* s_rightCard          = nullptr;
 static lv_obj_t* s_agendaContainer    = nullptr;
 static lv_obj_t* s_agendaFooterLabel  = nullptr;
+static lv_obj_t* s_alertBannerBox     = nullptr;
+static lv_obj_t* s_alertBannerLabel   = nullptr;
+static char      s_alertBannerText[128] = { 0 };
 
 // Calendar & pagination state
 static DynamicJsonDocument* s_cachedCalDoc = nullptr;
@@ -446,6 +449,8 @@ void create_page_calendar(lv_obj_t* parent) {
     s_rightCard         = nullptr;
     s_agendaContainer   = nullptr;
     s_agendaFooterLabel = nullptr;
+    s_alertBannerBox    = nullptr;
+    s_alertBannerLabel  = nullptr;
 
     resolve_fallback_date(s_year, s_month, s_todayDay);
     s_eventDaysMask = 0;
@@ -466,6 +471,31 @@ void create_page_calendar(lv_obj_t* parent) {
     lv_obj_set_style_text_color(s_pageHintLabel, lv_color_black(), 0);
     lv_obj_align(s_pageHintLabel, LV_ALIGN_TOP_RIGHT, -12, 6);
     lv_label_set_text(s_pageHintLabel, "Upcoming Agendas");
+
+    // Pre-Meeting Alert Banner (overlays top bar when an upcoming meeting is within lead time)
+    s_alertBannerBox = lv_obj_create(parent);
+    lv_obj_set_pos(s_alertBannerBox, 10, 2);
+    lv_obj_set_size(s_alertBannerBox, 380, 23);
+    lv_obj_set_style_bg_color(s_alertBannerBox, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_alertBannerBox, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_alertBannerBox, 0, 0);
+    lv_obj_set_style_radius(s_alertBannerBox, 3, 0);
+    lv_obj_set_style_pad_all(s_alertBannerBox, 0, 0);
+    lv_obj_clear_flag(s_alertBannerBox, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_alertBannerLabel = lv_label_create(s_alertBannerBox);
+    lv_obj_set_style_text_font(s_alertBannerLabel, &lv_font_prompt_12, 0);
+    lv_obj_set_style_text_color(s_alertBannerLabel, lv_color_white(), 0);
+    lv_obj_set_style_text_align(s_alertBannerLabel, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_alertBannerLabel, 368);
+    lv_label_set_long_mode(s_alertBannerLabel, LV_LABEL_LONG_DOT);
+    lv_obj_center(s_alertBannerLabel);
+    if (s_alertBannerText[0] != '\0') {
+        String reshaped = ThaiReshaper::reshape(s_alertBannerText);
+        lv_label_set_text(s_alertBannerLabel, reshaped.c_str());
+    } else {
+        lv_obj_add_flag(s_alertBannerBox, LV_OBJ_FLAG_HIDDEN);
+    }
 
     // -------------------------------------------------------------
     // Left Card: Monthly Grid (x=10, y=28, w=188, h=238)
@@ -575,6 +605,24 @@ void cycle_calendar_page() {
     }
 }
 
+void set_calendar_meeting_alert(const char* bannerText) {
+    if (bannerText && bannerText[0] != '\0') {
+        strncpy(s_alertBannerText, bannerText, sizeof(s_alertBannerText) - 1);
+        s_alertBannerText[sizeof(s_alertBannerText) - 1] = '\0';
+        if (s_alertBannerBox && s_alertBannerLabel) {
+            String reshaped = ThaiReshaper::reshape(s_alertBannerText);
+            lv_label_set_text(s_alertBannerLabel, reshaped.c_str());
+            lv_obj_clear_flag(s_alertBannerBox, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(s_alertBannerBox);
+        }
+    } else {
+        s_alertBannerText[0] = '\0';
+        if (s_alertBannerBox) {
+            lv_obj_add_flag(s_alertBannerBox, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
 void destroy_page_calendar() {
     if (s_cachedCalDoc) {
         delete s_cachedCalDoc;
@@ -587,6 +635,8 @@ void destroy_page_calendar() {
     s_rightCard         = nullptr;
     s_agendaContainer   = nullptr;
     s_agendaFooterLabel = nullptr;
+    s_alertBannerBox    = nullptr;
+    s_alertBannerLabel  = nullptr;
     s_pageCount         = 0;
     s_activePage        = 0;
 }

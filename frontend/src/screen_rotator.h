@@ -46,6 +46,9 @@ public:
     uint32_t getIntervalSecs() const { return m_intervalSecs; }
     uint32_t getIdlePauseSecs() const { return m_idlePauseSecs; }
 
+    bool isMeetingAlertEnabled() const { return m_meetingAlertEnabled; }
+    uint16_t getMeetingAlertLeadMins() const { return m_meetingAlertLeadMins; }
+
 private:
     void saveToNvs();
     int findNextEligiblePage(int currentPage, int totalPages, bool isSpotifyPlaying) const;
@@ -56,6 +59,8 @@ private:
     uint32_t m_idlePauseSecs       = 300;  // 5 minutes pause after manual KEY/BOOT
     uint8_t  m_pagesMask           = 0xFF; // All 8 pages (0..7)
     bool     m_skipIdleSpotify     = true;
+    bool     m_meetingAlertEnabled = true;
+    uint16_t m_meetingAlertLeadMins = 10;
 
     uint32_t m_lastRotateMs        = 0;
     uint32_t m_lastInteractionMs   = 0;

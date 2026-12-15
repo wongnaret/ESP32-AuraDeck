@@ -2,11 +2,12 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# Install system dependencies if needed (e.g. gcc for building native extensions)
+# Install system dependencies (tzdata for TZ=Asia/Bangkok, gcc for native extensions, network-manager for AP)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     libc6-dev \
     network-manager \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy and install Python requirements

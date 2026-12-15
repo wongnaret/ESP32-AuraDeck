@@ -245,5 +245,79 @@
                 🔄 Restart Local Hotspot AP
             </button>
         </div>
+
+        <!-- Quiet Hours (Deep Sleep) & Pre-Meeting Alert Card -->
+        <div class="card" id="display-features-card">
+            <h3 class="card-title" style="margin-bottom: 12px;">🌙 Quiet Hours &amp; 🔔 Pre-Meeting Alert</h3>
+            <p class="card-desc" style="margin-bottom: 14px;">
+                ประหยัดแบตเตอรี่ด้วยโหมด Deep Sleep ตามช่วงเวลา (ค้างหน้าจอข้อความนิ่งๆ ไม่ต้องตื่นมาอัปเดต) พร้อมระบบแจ้งเตือนก่อนถึงเวลานัดหมายบนจอ ESP32
+            </p>
+
+            <!-- Quiet Hours Section -->
+            <div style="padding: 12px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); margin-bottom: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                    <strong style="font-size: 0.88rem;">🌙 Quiet Hours (ESP32 Deep Sleep)</strong>
+                    <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; cursor: pointer;">
+                        <input type="checkbox" id="quiet-hours-enabled" style="width: 15px; height: 15px; cursor: pointer;">
+                        <span>เปิดใช้งาน</span>
+                    </label>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                    <div class="form-group" style="margin: 0;">
+                        <label for="quiet-start" style="display: block; font-size: 0.78rem; margin-bottom: 4px; color: var(--text-muted);">เริ่มหลับ (Start)</label>
+                        <input type="time" id="quiet-start" value="22:00" style="width: 100%; padding: 7px 10px; font-size: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: var(--text-main);">
+                    </div>
+                    <div class="form-group" style="margin: 0;">
+                        <label for="quiet-end" style="display: block; font-size: 0.78rem; margin-bottom: 4px; color: var(--text-muted);">ตื่นอัตโนมัติ (Wake)</label>
+                        <input type="time" id="quiet-end" value="07:00" style="width: 100%; padding: 7px 10px; font-size: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: var(--text-main);">
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group" style="margin: 0;">
+                        <label for="quiet-wake-idle-mins" style="display: block; font-size: 0.78rem; margin-bottom: 4px; color: var(--text-muted);">กดปุ่มปลุกกลางทาง อยู่ได้</label>
+                        <select id="quiet-wake-idle-mins" style="width: 100%; padding: 7px 10px; font-size: 0.84rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: var(--text-main);">
+                            <option value="5">5 นาที แล้วหลับต่อ</option>
+                            <option value="10">10 นาที แล้วหลับต่อ</option>
+                            <option value="15" selected>15 นาที แล้วหลับต่อ</option>
+                            <option value="30">30 นาที แล้วหลับต่อ</option>
+                            <option value="60">60 นาที แล้วหลับต่อ</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin: 0;">
+                        <label for="quiet-message" style="display: block; font-size: 0.78rem; margin-bottom: 4px; color: var(--text-muted);">ข้อความบนหน้าจอตอนหลับ</label>
+                        <input type="text" id="quiet-message" value="Quiet Hours" maxlength="48" placeholder="Quiet Hours" style="width: 100%; padding: 7px 10px; font-size: 0.84rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: var(--text-main);">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pre-Meeting Alert Section -->
+            <div style="padding: 12px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); margin-bottom: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                    <strong style="font-size: 0.88rem;">🔔 Pre-Meeting Calendar Alert</strong>
+                    <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; cursor: pointer;">
+                        <input type="checkbox" id="meeting-alert-enabled" checked style="width: 15px; height: 15px; cursor: pointer;">
+                        <span>เปิดใช้งาน</span>
+                    </label>
+                </div>
+                <div class="form-group" style="margin: 0;">
+                    <label for="meeting-alert-lead-mins" style="display: block; font-size: 0.78rem; margin-bottom: 4px; color: var(--text-muted);">สลับไปหน้า Calendar และโชว์แถบแจ้งเตือนล่วงหน้า</label>
+                    <select id="meeting-alert-lead-mins" style="width: 100%; padding: 7px 10px; font-size: 0.84rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.3); color: var(--text-main);">
+                        <option value="5">ก่อนนัด 5 นาที</option>
+                        <option value="10" selected>ก่อนนัด 10 นาที (แนะนำ)</option>
+                        <option value="15">ก่อนนัด 15 นาที</option>
+                        <option value="20">ก่อนนัด 20 นาที</option>
+                        <option value="30">ก่อนนัด 30 นาที</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end;">
+                <button class="btn btn-primary" onclick="saveDisplayFeatures()" style="width: auto; padding: 10px 24px;">
+                    💾 Save &amp; Sync Display Features
+                </button>
+            </div>
+        </div>
     </div>
 </div>

@@ -49,6 +49,16 @@
             <header>
                 <h1>Integration Console</h1>
                 <p class="subtitle">Secure Google Workspace and Spotify premium connections, configure widgets, and manage smart screens.</p>
+                <!-- Live Integration Health Status Bar -->
+                <div id="integration-health-bar" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+                    <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted); margin-right: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Health:</span>
+                    <div id="integration-health-pills" style="display: flex; flex-wrap: wrap; gap: 8px; flex: 1;">
+                        <span style="font-size: 0.8rem; color: var(--text-muted);">Checking integrations...</span>
+                    </div>
+                    <button type="button" onclick="loadIntegrationHealth(true)" title="Refresh Health Status" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: var(--text-muted); border-radius: 8px; padding: 4px 10px; font-size: 0.78rem; cursor: pointer;">
+                        🔄 Refresh
+                    </button>
+                </div>
             </header>
 
             <!-- Zone 1: Cloud & Analytics -->

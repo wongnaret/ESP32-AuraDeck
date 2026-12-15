@@ -5,6 +5,8 @@ services:
     ports:
       - "1883:1883"
       - "9001:9001"
+    environment:
+      - TZ=${TZ:-Asia/Bangkok}
     volumes:
       - ./mosquitto/config:/mosquitto/config
       - ./mosquitto/data:/mosquitto/data
@@ -22,6 +24,7 @@ services:
       - ./backend:/app
       - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
     environment:
+      - TZ=${TZ:-Asia/Bangkok}
       - MQTT_HOST=mosquitto
       - MQTT_PORT=1883
     env_file:

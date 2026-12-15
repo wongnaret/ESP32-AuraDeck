@@ -26,6 +26,19 @@ DEFAULT_SCREEN_ROTATION: Dict[str, Any] = {
     "skip_idle_spotify": True,
 }
 
+DEFAULT_QUIET_HOURS: Dict[str, Any] = {
+    "enabled": False,
+    "start": "22:00",
+    "end": "07:00",
+    "wake_idle_mins": 15,
+    "message": "Quiet Hours",
+}
+
+DEFAULT_MEETING_ALERT: Dict[str, Any] = {
+    "enabled": True,
+    "lead_mins": 10,
+}
+
 def load_profile_settings(profile_id: str) -> Dict[str, Any]:
     """Loads settings.json for a specific profile, ensuring defaults exist."""
     profile_dir = os.path.join(settings.TOKENS_DIR, "profiles", profile_id)
@@ -104,6 +117,80 @@ def get_profile_screen_rotation(profile_id: str) -> Dict[str, Any]:
     """Returns normalized screen auto-rotation configuration for a profile."""
     settings_data = load_profile_settings(profile_id)
     return normalize_screen_rotation(settings_data.get("screen_rotation"))
+
+
+def _normalize_hhmm(val: Any, fallback: str) -> str:
+    """Validates an HH:MM 24-hour clock string, returning fallback on invalid input."""
+    if not isinstance(val, str):
+        return fallback
+    parts = val.strip().split(":")
+    if len(parts) != 2:
+        return fallback
+    try:
+        hh = int(parts[0])
+        mm = int(parts[1])
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            return f"{hh:02d}:{mm:02d}"
+    except ValueError:
+        pass
+    return fallback
+
+
+def normalize_quiet_hours(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Normalizes Quiet Hours + ESP32 Deep Sleep configuration."""
+    cfg = dict(DEFAULT_QUIET_HOURS)
+    if not isinstance(raw, dict):
+        return cfg
+    if "enabled" in raw and raw["enabled"] is not None:
+        cfg["enabled"] = bool(raw["enabled"])
+    if "start" in raw and raw["start"] is not None:
+        cfg["start"] = _normalize_hhmm(raw["start"], cfg["start"])
+    if "end" in raw and raw["end"] is not None:
+        cfg["end"] = _normalize_hhmm(raw["end"], cfg["end"])
+    if "wake_idle_mins" in raw and raw["wake_idle_mins"] is not None:
+        try:
+            cfg["wake_idle_mins"] = max(1, min(180, int(raw["wake_idle_mins"])))
+        except (ValueError, TypeError):
+            pass
+    if "message" in raw and isinstance(raw["message"], str):
+        cleaned = raw["message"].strip()[:48]
+        cfg["message"] = cleaned or DEFAULT_QUIET_HOURS["message"]
+    return cfg
+
+
+def normalize_meeting_alert(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Normalizes Pre-Meeting Calendar Alert configuration."""
+    cfg = dict(DEFAULT_MEETING_ALERT)
+    if not isinstance(raw, dict):
+        return cfg
+    if "enabled" in raw and raw["enabled"] is not None:
+        cfg["enabled"] = bool(raw["enabled"])
+    if "lead_mins" in raw and raw["lead_mins"] is not None:
+        try:
+            cfg["lead_mins"] = max(1, min(60, int(raw["lead_mins"])))
+        except (ValueError, TypeError):
+            pass
+    return cfg
+
+
+def get_profile_quiet_hours(profile_id: str) -> Dict[str, Any]:
+    """Returns normalized Quiet Hours configuration for a profile."""
+    settings_data = load_profile_settings(profile_id)
+    return normalize_quiet_hours(settings_data.get("quiet_hours"))
+
+
+def get_profile_meeting_alert(profile_id: str) -> Dict[str, Any]:
+    """Returns normalized Pre-Meeting Alert configuration for a profile."""
+    settings_data = load_profile_settings(profile_id)
+    return normalize_meeting_alert(settings_data.get("meeting_alert"))
+
+
+def get_profile_display_config(profile_id: str) -> Dict[str, Any]:
+    """Returns the complete ESP32 display_config payload (rotation + quiet_hours + meeting_alert)."""
+    cfg = get_profile_screen_rotation(profile_id)
+    cfg["quiet_hours"] = get_profile_quiet_hours(profile_id)
+    cfg["meeting_alert"] = get_profile_meeting_alert(profile_id)
+    return cfg
 
 def save_profile_settings(profile_id: str, data: Dict[str, Any]):
     """Saves settings.json for a specific profile."""
