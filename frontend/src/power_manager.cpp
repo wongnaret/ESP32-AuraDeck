@@ -154,14 +154,18 @@ bool PowerManager::shouldEnterDeepSleep(const DateTime& rtcNow, uint32_t nowMs, 
     }
 
     // Boot grace period: give Wi-Fi & MQTT time to connect and deliver any updated config
-    if ((nowMs - m_bootTimeMs) < BOOT_GRACE_MS) {
+    // Signed diff guards against uint32_t underflow if `nowMs` was captured earlier in the same loop()
+    if ((int32_t)(nowMs - m_bootTimeMs) < 0 || (uint32_t)(nowMs - m_bootTimeMs) < BOOT_GRACE_MS) {
         return false;
     }
 
     // Early-wake / user interaction grace period
     if (m_earlyWakeGraceActive) {
+        if ((int32_t)(nowMs - m_lastActivityMs) < 0) {
+            return false;
+        }
         uint32_t graceMs = (uint32_t)m_wakeIdleMins * 60000UL;
-        if ((nowMs - m_lastActivityMs) < graceMs) {
+        if ((uint32_t)(nowMs - m_lastActivityMs) < graceMs) {
             return false;
         }
     }

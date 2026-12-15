@@ -128,9 +128,13 @@ int ScreenRotator::tick(uint32_t now, int currentPage, int totalPages, bool isPa
     }
 
     // 1. Respect manual idle pause after any KEY or BOOT press
+    //    Signed diff guards against uint32_t underflow if `now` was captured earlier in the same loop()
     if (m_hasManualInteraction) {
+        if ((int32_t)(now - m_lastInteractionMs) < 0) {
+            return -1;
+        }
         uint32_t pauseMs = m_idlePauseSecs * 1000UL;
-        if (pauseMs > 0 && (now - m_lastInteractionMs) < pauseMs) {
+        if (pauseMs > 0 && (uint32_t)(now - m_lastInteractionMs) < pauseMs) {
             return -1;
         }
         // Idle pause expired -> clear flag and advance immediately
@@ -141,8 +145,11 @@ int ScreenRotator::tick(uint32_t now, int currentPage, int totalPages, bool isPa
     }
 
     // 2. Normal ambient auto-rotation interval
+    if ((int32_t)(now - m_lastRotateMs) < 0) {
+        return -1;
+    }
     uint32_t intervalMs = m_intervalSecs * 1000UL;
-    if ((now - m_lastRotateMs) < intervalMs) {
+    if ((uint32_t)(now - m_lastRotateMs) < intervalMs) {
         return -1;
     }
 

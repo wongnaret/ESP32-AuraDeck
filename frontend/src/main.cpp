@@ -433,12 +433,14 @@ void loop() {
     }
 
     // 7a. Smart ambient Screen Auto-Rotate (paused while a Pre-Meeting Alert is active)
+    //     Use fresh millis() so timestamps updated earlier in this loop() can never underflow.
     if (!g_meetingAlertActive) {
-        int nextAutoPage = g_rotator.tick(now, g_currentPageIndex, TOTAL_PAGES, g_isPairingMode, g_isSpotifyPlaying);
+        uint32_t rotNow = millis();
+        int nextAutoPage = g_rotator.tick(rotNow, g_currentPageIndex, TOTAL_PAGES, g_isPairingMode, g_isSpotifyPlaying);
         if (nextAutoPage >= 0 && nextAutoPage < TOTAL_PAGES) {
             g_currentPageIndex = nextAutoPage;
-            g_lastGa4CycleTime = now;
-            g_lastGcpCycleTime = now;
+            g_lastGa4CycleTime = rotNow;
+            g_lastGcpCycleTime = rotNow;
             Serial.printf("🔄 [Auto-Rotate] Advancing to Page [%d/%d]\n", g_currentPageIndex + 1, TOTAL_PAGES);
             g_ui.showPage(g_currentPageIndex);
         }
@@ -498,9 +500,9 @@ void loop() {
             g_ui.setCalendarAlertBanner(nullptr);
         }
 
-        // 8b. Quiet Hours Deep Sleep check
+        // 8b. Quiet Hours Deep Sleep check (use fresh millis() for accurate idle grace)
         uint32_t sleepSecs = 0;
-        if (g_power.shouldEnterDeepSleep(dt, now, g_isPairingMode, sleepSecs)) {
+        if (g_power.shouldEnterDeepSleep(dt, millis(), g_isPairingMode, sleepSecs)) {
             g_power.enterDeepSleep(g_display, g_ui, sleepSecs);
             // Execution halts here until timer or KEY button wakes the ESP32-S3
         }
