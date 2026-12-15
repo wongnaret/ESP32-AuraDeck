@@ -224,6 +224,7 @@ void loop() {
         Serial.printf("🔄 Screen Event: Active UI page rotated to Page [%d/%d].\n",
                       g_currentPageIndex + 1, TOTAL_PAGES);
         g_ui.showPage(g_currentPageIndex);
+        g_keyButton.clearPending();
     } else if (g_pageChanged && g_isPairingMode) {
         g_pageChanged = false; // Swallow button press during pairing
         Serial.println("⚠️ Button press ignored — device is in pairing mode.");
@@ -267,6 +268,7 @@ void loop() {
             snprintf(cmdTopic, sizeof(cmdTopic), "auradeck/command/sync/%s", svc);
             g_network.publishCommand(cmdTopic, "{}");
         }
+        g_bootButton.clearPending();
     } else if (g_actionTriggered && g_isPairingMode) {
         g_actionTriggered = false;
     }

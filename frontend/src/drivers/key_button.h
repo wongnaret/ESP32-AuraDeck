@@ -1,6 +1,8 @@
 /**
  * @file key_button.h
- * @brief Interrupt-driven debounced button driver for KEY (GPIO18) and BOOT (GPIO0).
+ * @brief Interrupt-assisted debounced button driver with press/release verification
+ *        for KEY (GPIO18) and BOOT (GPIO0). Prevents release-bounce double triggers
+ *        during slow SPI display redraws.
  */
 
 #pragma once
@@ -20,9 +22,14 @@ public:
 
     /**
      * @brief Non-blocking tick. Must be polled inside main loop().
-     * Checks if an interrupt was fired and filters bounces.
+     * Verifies physical pin state and enforces clean release before accepting next click.
      */
     void tick();
+
+    /**
+     * @brief Discards any queued ISR bounce flags after a blocking UI redraw.
+     */
+    void clearPending();
 
     /**
      * @brief Direct ISR triggers for static pin instances.
@@ -33,7 +40,9 @@ public:
 private:
     uint8_t m_pin;
     void (*m_callback)() = nullptr;
-    uint32_t m_lastFiredTime = 0;
+    uint32_t m_lastFiredTime   = 0;
+    uint32_t m_highSinceMs     = 0;
+    bool     m_armedForPress   = true;
 
     static volatile bool s_keyPressed;
     static volatile bool s_bootPressed;
