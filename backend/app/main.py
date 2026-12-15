@@ -634,6 +634,32 @@ def trigger_weather_polling(target_profile_id: Optional[str] = None, force: bool
     except Exception as e:
         logger.error(f"Error in background Weather poller: {e}")
 
+def _evaluate_antigravity_health(data: Any) -> tuple[str, str]:
+    """Evaluates Antigravity quota payload health using actual schema fields (status, pools, timestamp)."""
+    if not isinstance(data, dict):
+        return "warning", "No Antigravity data yet"
+    if data.get("status") == "error":
+        return "error", str(data.get("error_message") or "Antigravity sync error")
+
+    has_pools = bool(data.get("gemini_models") or data.get("claude_gpt_models") or data.get("dynamic_models"))
+    ts = data.get("timestamp") or 0
+    try:
+        ts_val = float(ts)
+    except (TypeError, ValueError):
+        ts_val = 0.0
+
+    if not has_pools or ts_val <= 0:
+        return "warning", "Waiting for host Antigravity CLI sync"
+
+    age_mins = max(0, int((time.time() - ts_val) / 60))
+    plan = data.get("plan") or "Antigravity"
+    credits = data.get("available_credits")
+    credit_str = f" · {credits} credits" if credits is not None else ""
+    if age_mins > 90:
+        return "warning", f"Stale ({age_mins}m ago)"
+    return "ok", f"{plan}{credit_str} ({age_mins}m ago)"
+
+
 def trigger_antigravity_polling(force: bool = False):
     """Polls Google Antigravity developer credits based on interval."""
     now = time.time()
@@ -651,8 +677,7 @@ def trigger_antigravity_polling(force: bool = False):
             for mac in mappings:
                 mqtt_service.publish(f"auradeck/device/{mac}/antigravity", data)
 
-            ag_status = "ok" if (isinstance(data, dict) and data.get("models")) else "warning"
-            ag_msg = f"{len(data.get('models', []))} models synced" if ag_status == "ok" else "No Antigravity data yet"
+            ag_status, ag_msg = _evaluate_antigravity_health(data)
             for p in list_all_profiles():
                 record_service_health(p["id"], "antigravity", ag_status, ag_msg)
                 publish_profile_health(p["id"], mappings)
@@ -1700,8 +1725,8 @@ async def api_manual_sync(service: str, active_profile_id: Optional[str] = Cooki
         live_projs = [pr for pr in projs if pr.get("is_live")]
         record_service_health(pid, "gcp", "ok" if live_projs else "warning", f"BigQuery Live ({len(live_projs)} views)" if live_projs else "Fallback mode")
     elif service == "antigravity":
-        ag_ok = isinstance(data, dict) and bool(data.get("models"))
-        record_service_health(pid, "antigravity", "ok" if ag_ok else "warning", f"{len(data.get('models', []))} models synced" if ag_ok else "No data")
+        ag_status, ag_msg = _evaluate_antigravity_health(data)
+        record_service_health(pid, "antigravity", ag_status, ag_msg)
 
     publish_profile_health(pid, mappings)
     return data
@@ -1774,6 +1799,10 @@ async def api_post_antigravity(payload: Dict[str, Any]):
     mappings = load_device_mappings()
     for mac in mappings:
         mqtt_service.publish(f"auradeck/device/{mac}/antigravity", normalized)
+    ag_status, ag_msg = _evaluate_antigravity_health(normalized)
+    for p in list_all_profiles():
+        record_service_health(p["id"], "antigravity", ag_status, ag_msg)
+        publish_profile_health(p["id"], mappings)
     return normalized
 
 
