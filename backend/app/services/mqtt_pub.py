@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 import time
 from typing import Callable, Optional
 import paho.mqtt.client as mqtt
@@ -43,7 +44,13 @@ class MqttService:
             payload_str = msg.payload.decode("utf-8", errors="ignore")
             logger.info(f"⚡ [MQTT Command Received] Topic: {topic} | Payload: {payload_str}")
             if self.command_handler:
-                self.command_handler(topic, payload_str)
+                # Dispatch on a worker thread so command handlers can safely call
+                # mqtt_service.publish() (wait_for_publish) without deadlocking Paho's network loop.
+                threading.Thread(
+                    target=self.command_handler,
+                    args=(topic, payload_str),
+                    daemon=True,
+                ).start()
         except Exception as e:
             logger.error(f"Error handling incoming MQTT message on {msg.topic}: {e}")
 

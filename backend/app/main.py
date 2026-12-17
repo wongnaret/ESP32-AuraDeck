@@ -225,7 +225,17 @@ def handle_mqtt_command(topic: str, payload_str: str):
                 if mgr.has_credentials():
                     res = run_async_safe(toggle_spotify_playback(pid))
                     logger.info(f"Spotify toggle execution for profile '{pid}': {res}")
-            # Broadcast updated status immediately to all connected devices
+                    if isinstance(res, dict) and res.get("status") == "success":
+                        new_state = res.get("state")
+                        new_playing = bool(res.get("is_playing", False))
+                        SPOTIFY_LAST_PLAYING_STATE[pid] = new_playing
+                        # Publish optimistic flipped Play/Pause state immediately so ESP32 icon updates at once
+                        if isinstance(new_state, dict) and new_state.get("title") and new_state.get("title") != "Not Playing":
+                            _publish_profile_service_payload("spotify", pid, new_state, mappings)
+                            record_service_health(pid, "spotify", "ok", "Playing" if new_playing else "Idle")
+                            publish_profile_health(pid, mappings)
+            # Wait briefly for Spotify's cloud playback state to settle, then confirm full track/progress
+            time.sleep(1.5)
             trigger_spotify_polling(force=True)
 
         elif topic.startswith("auradeck/command/sync/"):

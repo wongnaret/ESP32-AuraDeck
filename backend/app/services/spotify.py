@@ -266,8 +266,18 @@ async def toggle_spotify_playback(profile_id: str = "default") -> Dict[str, Any]
                     resp = await client.put(url, headers=headers, timeout=5.0)
 
             if resp.status_code in [200, 204]:
+                new_is_playing = not is_playing
+                updated_state = dict(cur_state)
+                updated_state.pop("error", None)
+                updated_state.pop("rate_limited", None)
+                updated_state["is_playing"] = new_is_playing
                 logger.info(f"Successfully triggered Spotify {target_action} for profile {profile_id}")
-                return {"status": "success", "action": target_action, "is_playing": not is_playing}
+                return {
+                    "status": "success",
+                    "action": target_action,
+                    "is_playing": new_is_playing,
+                    "state": updated_state,
+                }
             else:
                 logger.warning(f"Spotify {target_action} API returned status {resp.status_code}: {resp.text}")
                 return {"status": "error", "message": f"Spotify API error: {resp.status_code}"}
