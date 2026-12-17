@@ -39,7 +39,7 @@ from app.services.health_tracker import (
     build_esp32_health_payload,
     should_publish_esp32_health,
 )
-from app.services.spotify import get_spotify_currently_playing, get_spotify_rate_limit_remaining
+from app.services.spotify import get_spotify_currently_playing, get_spotify_rate_limit_remaining, get_cached_spotify_state
 from app.services.google_api import get_google_calendar_and_tasks, get_google_task_lists, get_google_calendars
 from app.services.stocks import get_multi_asset_prices, search_stocks_yahoo
 from app.services.analytics import get_combined_analytics
@@ -879,22 +879,70 @@ def login_spotify(profile_id: Optional[str] = None, active_profile_id: Optional[
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
 
 @app.get("/api/spotify/cover.png")
-def get_spotify_cover_png(profile_id: str = "default"):
+def get_spotify_cover_png(
+    profile_id: Optional[str] = Query(None),
+    active_profile_id: Optional[str] = Cookie(None),
+):
     """Serves 80x80 1-bit monochrome PNG preview for Web Dashboard viewer."""
-    out_dir = os.path.join(settings.TOKENS_DIR, "profiles", profile_id)
+    pid = profile_id or active_profile_id or "default"
+    out_dir = os.path.join(settings.TOKENS_DIR, "profiles", pid)
     png_path = os.path.join(out_dir, "spotify_cover.png")
     if os.path.exists(png_path):
-        return FileResponse(png_path, media_type="image/png")
+        return FileResponse(png_path, media_type="image/png", headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Cover art preview not available.")
 
+@app.get("/api/spotify/cover_original.jpg")
+def get_spotify_cover_original(
+    profile_id: Optional[str] = Query(None),
+    active_profile_id: Optional[str] = Cookie(None),
+):
+    """Serves full-color original album cover JPEG preview alongside the 1-bit dithered preview."""
+    pid = profile_id or active_profile_id or "default"
+    out_dir = os.path.join(settings.TOKENS_DIR, "profiles", pid)
+    orig_path = os.path.join(out_dir, "spotify_cover_orig.jpg")
+    if os.path.exists(orig_path):
+        return FileResponse(orig_path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="Original cover art preview not available.")
+
 @app.get("/api/spotify/cover.bmp")
-def get_spotify_cover_bmp(profile_id: str = "default"):
+def get_spotify_cover_bmp(
+    profile_id: Optional[str] = Query(None),
+    active_profile_id: Optional[str] = Cookie(None),
+):
     """Serves 80x80 1-bit monochrome BMP image for ESP32 hardware display."""
-    out_dir = os.path.join(settings.TOKENS_DIR, "profiles", profile_id)
+    pid = profile_id or active_profile_id or "default"
+    out_dir = os.path.join(settings.TOKENS_DIR, "profiles", pid)
     bmp_path = os.path.join(out_dir, "spotify_cover.bmp")
     if os.path.exists(bmp_path):
-        return FileResponse(bmp_path, media_type="image/x-ms-bmp")
+        return FileResponse(bmp_path, media_type="image/x-ms-bmp", headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Cover art BMP not available.")
+
+@app.get("/api/spotify/now-playing")
+def get_spotify_now_playing_cached(
+    profile_id: Optional[str] = Query(None),
+    active_profile_id: Optional[str] = Cookie(None),
+):
+    """Returns cached live Spotify playback metadata and cover hash (zero Spotify API calls)."""
+    pid = profile_id or active_profile_id or "default"
+    cached = get_cached_spotify_state(pid)
+    out_dir = os.path.join(settings.TOKENS_DIR, "profiles", pid)
+    hash_path = os.path.join(out_dir, "spotify_cover.hash")
+    disk_hash = ""
+    if os.path.exists(hash_path):
+        try:
+            with open(hash_path, "r", encoding="utf-8") as f:
+                disk_hash = f.read().strip()
+        except Exception:
+            pass
+    return {
+        "profile_id": pid,
+        "is_playing": bool(cached.get("is_playing", False)),
+        "title": cached.get("title") or "Live Spotify Cover Stream",
+        "artist": cached.get("artist") or "Auto-synced with active playback",
+        "cover_hash": cached.get("cover_hash") or disk_hash,
+        "has_original": os.path.exists(os.path.join(out_dir, "spotify_cover_orig.jpg")),
+        "has_mono": os.path.exists(os.path.join(out_dir, "spotify_cover.png")),
+    }
 
 @app.get("/callback/spotify")
 @app.get("/spotify/callback")

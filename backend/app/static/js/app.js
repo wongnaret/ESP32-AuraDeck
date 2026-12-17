@@ -522,10 +522,50 @@ async function updateSelectedTaskLists() {
     }
 }
 
+// Live Spotify Cover Art Preview (Original + 1-Bit Monochrome, auto-updates on track change)
+let _lastSpotifyCoverKey = null;
+
+async function refreshSpotifyCovers(forceReload = false) {
+    const origEl = document.getElementById('spotify-cover-orig-preview');
+    const monoEl = document.getElementById('spotify-cover-mono-preview');
+    const titleEl = document.getElementById('spotify-preview-title');
+    const artistEl = document.getElementById('spotify-preview-artist');
+    if (!origEl && !monoEl) return;
+
+    try {
+        const res = await fetch(`/api/spotify/now-playing?profile_id=${encodeURIComponent(profileId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (titleEl && data.title) {
+            titleEl.textContent = data.is_playing ? `▶ ${data.title}` : data.title;
+        }
+        if (artistEl && data.artist) {
+            artistEl.textContent = data.artist;
+        }
+
+        const hash = data.cover_hash || '';
+        const coverKey = `${hash}:${data.has_original ? 1 : 0}:${data.has_mono ? 1 : 0}`;
+        if (forceReload || _lastSpotifyCoverKey === null || coverKey !== _lastSpotifyCoverKey) {
+            _lastSpotifyCoverKey = coverKey;
+            const qs = `profile_id=${encodeURIComponent(profileId)}&h=${encodeURIComponent(hash)}&t=${Date.now()}`;
+            if (origEl && data.has_original) {
+                origEl.src = `/api/spotify/cover_original.jpg?${qs}`;
+            }
+            if (monoEl && data.has_mono) {
+                monoEl.src = `/api/spotify/cover.png?${qs}`;
+            }
+        }
+    } catch (err) {
+        console.error("Failed to refresh Spotify cover preview:", err);
+    }
+}
+
 // Initial Dashboard Loading Routine
 async function initializeDashboard() {
     await loadProfileConfig();
     await loadIntegrationHealth();
+    await refreshSpotifyCovers(true);
     if (typeof loadGa4Properties === 'function') await loadGa4Properties();
     if (typeof loadGcpProjects === 'function') await loadGcpProjects();
     if (typeof loadPairedDevices === 'function') await loadPairedDevices();
@@ -540,6 +580,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Polling states periodically (Rule 5)
     setInterval(loadProfileConfig, 15000);
     setInterval(loadIntegrationHealth, 15000);
+    setInterval(() => refreshSpotifyCovers(false), 10000);
     if (typeof loadPairedDevices === 'function') setInterval(loadPairedDevices, 15000);
     if (typeof fetchAPStatus === 'function') setInterval(fetchAPStatus, 15000);
 });

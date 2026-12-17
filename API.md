@@ -124,6 +124,7 @@ Retrieves or updates **Quiet Hours (ESP32 Deep Sleep)** and **Pre-Meeting Calend
 #### `GET /api/v1/health/integrations`
 Returns live integration health status (`ok`, `warning`, `error`, `unconfigured`) for `mqtt`, `google`, `spotify`, `ga4`, `gcp`, and `antigravity`. Whenever status changes, the backend also publishes a compact summary (`{"overall", "error_count", "warning_count", "failed"}`) to `auradeck/device/{mac}/health` for the ESP32 header alert badge (`!`).
 *   **Spotify Rate-Limit Resilience:** Background Spotify polling runs adaptively (**10s while playing / 30s while idle**), skips polling unused `default` profiles when paired devices exist, respects `429 Retry-After` globally across profiles (minimum 60s backoff without overwriting retained MQTT state), and appends `?additional_types=track,episode` for podcast support.
+*   **Spotify Cover Preview Endpoints:** `GET /api/spotify/cover_original.jpg` (240×240 color JPEG), `GET /api/spotify/cover.png` (80×80 1-bit Floyd-Steinberg dithered PNG), `GET /api/spotify/cover.bmp`, and `GET /api/spotify/now-playing` (cached metadata + `cover_hash`) all resolve the active session profile via `?profile_id=` or `active_profile_id` cookie with `Cache-Control: no-store`.
 
 #### `POST /api/profiles/{profile_id}/upload-secrets`
 Accepts a JSON upload of OAuth client secrets or legacy single-project Service Account credentials.

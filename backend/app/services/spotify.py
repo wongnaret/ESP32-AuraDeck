@@ -11,6 +11,14 @@ logger = logging.getLogger("spotify_service")
 # Account-wide Spotify 429 rate-limit backoff deadline (Unix epoch seconds)
 _RATE_LIMIT_UNTIL: float = 0.0
 
+# In-memory cache of last known Spotify playback state per profile (for Web UI preview without extra API calls)
+_LAST_SPOTIFY_STATE: Dict[str, Dict[str, Any]] = {}
+
+
+def get_cached_spotify_state(profile_id: str) -> Dict[str, Any]:
+    """Returns the last polled Spotify playback metadata for a profile (no network calls)."""
+    return dict(_LAST_SPOTIFY_STATE.get(profile_id, {}))
+
 
 def get_spotify_rate_limit_remaining() -> int:
     """Returns remaining seconds in the current Spotify 429 Retry-After backoff window."""
@@ -43,12 +51,18 @@ async def process_monochrome_album_art(image_url: str, profile_id: str) -> str:
     
     png_path = os.path.join(out_dir, "spotify_cover.png")
     bmp_path = os.path.join(out_dir, "spotify_cover.bmp")
+    orig_path = os.path.join(out_dir, "spotify_cover_orig.jpg")
     hash_path = os.path.join(out_dir, "spotify_cover.hash")
     
     if os.path.exists(hash_path):
         try:
             with open(hash_path, "r", encoding="utf-8") as f:
-                if f.read().strip() == url_hash and os.path.exists(png_path) and os.path.exists(bmp_path):
+                if (
+                    f.read().strip() == url_hash
+                    and os.path.exists(png_path)
+                    and os.path.exists(bmp_path)
+                    and os.path.exists(orig_path)
+                ):
                     return url_hash
         except Exception:
             pass
@@ -57,10 +71,14 @@ async def process_monochrome_album_art(image_url: str, profile_id: str) -> str:
         async with httpx.AsyncClient() as client:
             res = await client.get(image_url, timeout=5.0)
             if res.status_code == 200:
-                img = Image.open(io.BytesIO(res.content)).convert("RGB")
-                img = img.resize((80, 80), Image.Resampling.LANCZOS)
-                
-                # Convert to 1-bit Floyd-Steinberg dithered monochrome
+                orig_img = Image.open(io.BytesIO(res.content)).convert("RGB")
+
+                # Save crisp original full-color preview (240x240 JPEG) for Web Dashboard side-by-side comparison
+                preview_color = orig_img.resize((240, 240), Image.Resampling.LANCZOS)
+                preview_color.save(orig_path, format="JPEG", quality=88)
+
+                # Resize to 80x80 and convert to 1-bit Floyd-Steinberg dithered monochrome
+                img = orig_img.resize((80, 80), Image.Resampling.LANCZOS)
                 mono_img = img.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
                 mono_img.save(png_path, format="PNG")
                 mono_img.save(bmp_path, format="BMP")
@@ -68,7 +86,7 @@ async def process_monochrome_album_art(image_url: str, profile_id: str) -> str:
                 with open(hash_path, "w", encoding="utf-8") as f:
                     f.write(url_hash)
                     
-                logger.info(f"Generated 1-bit monochrome Spotify cover art for profile {profile_id} (hash: {url_hash})")
+                logger.info(f"Generated original + 1-bit monochrome Spotify cover art for profile {profile_id} (hash: {url_hash})")
                 return url_hash
     except Exception as e:
         logger.error(f"Failed to generate monochrome cover art: {e}")
@@ -209,7 +227,7 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
                     progress_ms=progress_ms
                 )
 
-            return {
+            result_payload = {
                 "is_playing": data.get("is_playing", False),
                 "title": track_title,
                 "artist": artist_names,
@@ -222,6 +240,8 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
                 "current_lyric": lyrics_info.get("current_lyric", ""),
                 "next_lyric": lyrics_info.get("next_lyric", "")
             }
+            _LAST_SPOTIFY_STATE[profile_id] = dict(result_payload)
+            return result_payload
 
         logger.warning(f"Spotify API returned unexpected status code: {response.status_code} for profile {profile_id}")
         return {**fallback_state, "error": f"Spotify HTTP {response.status_code}"}
