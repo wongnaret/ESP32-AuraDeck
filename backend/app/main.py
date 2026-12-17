@@ -39,7 +39,7 @@ from app.services.health_tracker import (
     build_esp32_health_payload,
     should_publish_esp32_health,
 )
-from app.services.spotify import get_spotify_currently_playing
+from app.services.spotify import get_spotify_currently_playing, get_spotify_rate_limit_remaining
 from app.services.google_api import get_google_calendar_and_tasks, get_google_task_lists, get_google_calendars
 from app.services.stocks import get_multi_asset_prices, search_stocks_yahoo
 from app.services.analytics import get_combined_analytics
@@ -213,14 +213,20 @@ def handle_mqtt_command(topic: str, payload_str: str):
         if topic == "auradeck/command/spotify/toggle" or topic.startswith("auradeck/command/spotify"):
             from app.services.spotify import toggle_spotify_playback
             profiles = list_all_profiles()
+            mappings = load_device_mappings()
+            paired_pids = {
+                m.get("profile_id") for m in mappings.values() if isinstance(m, dict) and m.get("profile_id")
+            }
             for p in profiles:
                 pid = p["id"]
+                if paired_pids and pid not in paired_pids:
+                    continue
                 mgr = ProfileTokenManager(pid, "Spotify")
                 if mgr.has_credentials():
                     res = run_async_safe(toggle_spotify_playback(pid))
                     logger.info(f"Spotify toggle execution for profile '{pid}': {res}")
             # Broadcast updated status immediately to all connected devices
-            trigger_spotify_polling()
+            trigger_spotify_polling(force=True)
 
         elif topic.startswith("auradeck/command/sync/"):
             svc = topic.split("/")[-1].lower()
@@ -396,31 +402,77 @@ def publish_profile_health(profile_id: str, mappings: Optional[Dict[str, Any]] =
         logger.error(f"Error publishing health status for profile '{profile_id}': {e}")
 
 
-def trigger_spotify_polling():
-    """Polls Spotify currently-playing for all active profiles and publishes to paired devices."""
+# Track per-profile Spotify playback state for adaptive polling (10s playing / 30s idle)
+SPOTIFY_LAST_PLAYING_STATE: Dict[str, bool] = {}
+
+
+def trigger_spotify_polling(force: bool = False):
+    """Adaptive Spotify poller (10s while playing, 30s when idle) with 429 Retry-After backoff
+    and active-device profile filtering to prevent exhausting Spotify's account-wide rate limit.
+    """
+    now = time.time()
     try:
         profiles = list_all_profiles()
         mappings = load_device_mappings()
+        paired_profile_ids = {
+            m_data.get("profile_id")
+            for m_data in mappings.values()
+            if isinstance(m_data, dict) and m_data.get("profile_id")
+        }
+
+        # Check global account-wide 429 backoff BEFORE making any HTTP calls
+        rem_backoff = get_spotify_rate_limit_remaining()
+        if rem_backoff > 0:
+            for p in profiles:
+                pid = p["id"]
+                if paired_profile_ids and pid not in paired_profile_ids:
+                    continue
+                if ProfileTokenManager(pid, "Spotify").has_credentials():
+                    record_service_health(pid, "spotify", "warning", f"Rate limited (429) — retrying in {rem_backoff}s")
+                    publish_profile_health(pid, mappings)
+            return
+
         for p in profiles:
             pid = p["id"]
+            # Avoid double-polling unused 'default' profile when real paired devices exist
+            if paired_profile_ids and pid not in paired_profile_ids:
+                continue
+
             mgr = ProfileTokenManager(pid, "Spotify")
-            if mgr.has_credentials():
-                data = run_async_safe(get_spotify_currently_playing(pid))
-                if isinstance(data, dict) and data.get("error"):
-                    record_service_health(pid, "spotify", "error", str(data.get("error")))
-                else:
-                    msg = "Playing" if (isinstance(data, dict) and data.get("is_playing")) else "Idle"
-                    record_service_health(pid, "spotify", "ok", msg)
-                
-                # Publish to all devices paired to this profile
-                for mac, m_data in mappings.items():
-                    if m_data.get("profile_id") == pid:
-                        mqtt_service.publish(f"auradeck/device/{mac}/spotify", data)
-                
-                # Legacy support for default topic
-                if pid == "default":
-                    mqtt_service.publish("auradeck/spotify", data)
+            if not mgr.has_credentials():
+                continue
+
+            is_currently_playing = SPOTIFY_LAST_PLAYING_STATE.get(pid, False)
+            interval_secs = 10 if is_currently_playing else 30
+            last_poll = LAST_POLL_TIMESTAMPS.get(pid, {}).get("spotify", 0.0)
+            if not force and (now - last_poll < interval_secs):
+                continue
+
+            LAST_POLL_TIMESTAMPS.setdefault(pid, {})["spotify"] = now
+            data = run_async_safe(get_spotify_currently_playing(pid))
+
+            if isinstance(data, dict) and data.get("error"):
+                is_rl = bool(data.get("rate_limited"))
+                record_service_health(pid, "spotify", "warning" if is_rl else "error", str(data.get("error")))
                 publish_profile_health(pid, mappings)
+                # Preserve last known good MQTT state on 429/transient failure (Rule 3)
+                if is_rl:
+                    break
+                continue
+
+            playing_now = bool(isinstance(data, dict) and data.get("is_playing"))
+            SPOTIFY_LAST_PLAYING_STATE[pid] = playing_now
+            record_service_health(pid, "spotify", "ok", "Playing" if playing_now else "Idle")
+
+            # Publish to all devices paired to this profile
+            for mac, m_data in mappings.items():
+                if m_data.get("profile_id") == pid:
+                    mqtt_service.publish(f"auradeck/device/{mac}/spotify", data)
+
+            # Legacy support for default topic (only when default is polled)
+            if pid == "default":
+                mqtt_service.publish("auradeck/spotify", data)
+            publish_profile_health(pid, mappings)
     except Exception as e:
         logger.error(f"Error in background Spotify poller: {e}")
 
@@ -1713,7 +1765,7 @@ async def api_manual_sync(service: str, active_profile_id: Optional[str] = Cooki
             record_service_health(pid, "google", "error", "Google OAuth token expired or API unreachable")
     elif service == "spotify":
         if isinstance(data, dict) and data.get("error"):
-            record_service_health(pid, "spotify", "error", str(data.get("error")))
+            record_service_health(pid, "spotify", "warning" if data.get("rate_limited") else "error", str(data.get("error")))
         else:
             record_service_health(pid, "spotify", "ok", "Playing" if (isinstance(data, dict) and data.get("is_playing")) else "Idle")
     elif service == "ga4":

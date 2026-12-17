@@ -1,4 +1,5 @@
 import logging
+import time
 import httpx
 from typing import Dict, Any
 
@@ -6,6 +7,21 @@ from app.services.google_auth import ProfileTokenManager, refresh_spotify_token
 from app.config import settings
 
 logger = logging.getLogger("spotify_service")
+
+# Account-wide Spotify 429 rate-limit backoff deadline (Unix epoch seconds)
+_RATE_LIMIT_UNTIL: float = 0.0
+
+
+def get_spotify_rate_limit_remaining() -> int:
+    """Returns remaining seconds in the current Spotify 429 Retry-After backoff window."""
+    rem = int(_RATE_LIMIT_UNTIL - time.time())
+    return rem if rem > 0 else 0
+
+
+def reset_spotify_rate_limit() -> None:
+    """Clears Spotify rate-limit backoff state (for tests or manual reset)."""
+    global _RATE_LIMIT_UNTIL
+    _RATE_LIMIT_UNTIL = 0.0
 
 import io
 import os
@@ -61,9 +77,12 @@ async def process_monochrome_album_art(image_url: str, profile_id: str) -> str:
 
 async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str, Any]:
     """
-    Fetches the currently playing track from Spotify for a specific profile.
-    Handles token refreshing on 401 and returns a robust fallback state on any failure.
+    Fetches the currently playing track or podcast episode from Spotify for a specific profile.
+    Handles token refreshing on 401, respects 429 Retry-After backoff globally across profiles,
+    and returns structured error metadata so callers can preserve retained MQTT state & update health.
     """
+    global _RATE_LIMIT_UNTIL
+
     fallback_state = {
         "is_playing": False,
         "title": "Not Playing",
@@ -78,6 +97,15 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
         "next_lyric": ""
     }
 
+    rem = get_spotify_rate_limit_remaining()
+    if rem > 0:
+        return {
+            **fallback_state,
+            "error": f"Rate limited (429) — retrying in {rem}s",
+            "rate_limited": True,
+            "retry_after_secs": rem,
+        }
+
     mgr = ProfileTokenManager(profile_id, "Spotify")
     tokens = mgr.load_tokens()
     if not tokens or "access_token" not in tokens:
@@ -85,7 +113,7 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
         return fallback_state
 
     access_token = tokens["access_token"]
-    url = "https://api.spotify.com/v1/me/player/currently-playing"
+    url = "https://api.spotify.com/v1/me/player/currently-playing?additional_types=track,episode"
 
     async def fetch(token: str) -> httpx.Response:
         async with httpx.AsyncClient() as client:
@@ -102,13 +130,39 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
                 response = await fetch(new_access_token)
             else:
                 logger.error(f"Failed to refresh Spotify token for profile {profile_id}.")
-                return fallback_state
+                return {**fallback_state, "error": "Spotify token expired — reconnect required"}
+
+        if response.status_code == 429:
+            raw_retry = response.headers.get("Retry-After", "60")
+            try:
+                retry_secs = int(float(raw_retry))
+            except (ValueError, TypeError):
+                retry_secs = 60
+            # Add a small safety buffer and minimum 60s so Spotify's rolling window clears cleanly
+            backoff_secs = max(60, retry_secs + 5)
+            _RATE_LIMIT_UNTIL = time.time() + backoff_secs
+            logger.warning(
+                f"⏳ Spotify 429 Too Many Requests for profile '{profile_id}' "
+                f"(Retry-After={raw_retry}s). Backing off for {backoff_secs}s."
+            )
+            return {
+                **fallback_state,
+                "error": f"Rate limited (429) — retrying in {backoff_secs}s",
+                "rate_limited": True,
+                "retry_after_secs": backoff_secs,
+            }
+
+        if response.status_code == 403:
+            logger.error(f"Spotify API returned 403 Forbidden for profile '{profile_id}' (check Premium & Developer User Management).")
+            return {**fallback_state, "error": "Spotify 403 Forbidden (check Premium / User Management)"}
 
         if response.status_code == 204:
             # 204 means active session but nothing currently playing
+            _RATE_LIMIT_UNTIL = 0.0
             return fallback_state
 
         if response.status_code == 200:
+            _RATE_LIMIT_UNTIL = 0.0
             data = response.json()
             if not data or "item" not in data or data["item"] is None:
                 return fallback_state
@@ -117,15 +171,21 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
             track_id = item.get("id", "")
             track_title = item.get("name", "Unknown Title")
             artists = item.get("artists", [])
-            artist_names = ", ".join([artist.get("name", "") for artist in artists]) if artists else "Unknown"
+            if artists:
+                artist_names = ", ".join([artist.get("name", "") for artist in artists])
+            elif isinstance(item.get("show"), dict):
+                # Podcast episode fallback
+                artist_names = item["show"].get("name", "Podcast")
+            else:
+                artist_names = "Unknown"
             
-            # Extract album metadata
-            album = item.get("album", {})
+            # Extract album (or podcast show) metadata
+            album = item.get("album") or item.get("show") or {}
             album_name = album.get("name", "")
             
             # Extract smallest / medium album cover image URL
             album_art_url = ""
-            images = album.get("images", [])
+            images = item.get("images") or album.get("images") or []
             if images:
                 album_art_url = images[0].get("url", "")
 
@@ -136,16 +196,18 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
             progress_ms = data.get("progress_ms", 0)
             duration_ms = item.get("duration_ms", 0)
 
-            # Fetch active synced lyrics lines from LRCLIB
-            from app.services.lyrics import get_active_lyrics_lines
-            lyrics_info = await get_active_lyrics_lines(
-                track_id=track_id,
-                track_name=track_title,
-                artist_name=artist_names,
-                album_name=album_name,
-                duration_ms=duration_ms,
-                progress_ms=progress_ms
-            )
+            # Fetch active synced lyrics lines from LRCLIB (skip for podcast episodes)
+            lyrics_info = {"has_lyrics": False, "current_lyric": "", "next_lyric": ""}
+            if data.get("currently_playing_type") != "episode":
+                from app.services.lyrics import get_active_lyrics_lines
+                lyrics_info = await get_active_lyrics_lines(
+                    track_id=track_id,
+                    track_name=track_title,
+                    artist_name=artist_names,
+                    album_name=album_name,
+                    duration_ms=duration_ms,
+                    progress_ms=progress_ms
+                )
 
             return {
                 "is_playing": data.get("is_playing", False),
@@ -162,14 +224,14 @@ async def get_spotify_currently_playing(profile_id: str = "default") -> Dict[str
             }
 
         logger.warning(f"Spotify API returned unexpected status code: {response.status_code} for profile {profile_id}")
-        return fallback_state
+        return {**fallback_state, "error": f"Spotify HTTP {response.status_code}"}
 
     except httpx.RequestError as e:
         logger.error(f"Network error while calling Spotify API for profile {profile_id}: {e}")
-        return fallback_state
+        return {**fallback_state, "error": "Spotify network error"}
     except Exception as e:
         logger.error(f"Unexpected error in Spotify currently playing parser for profile {profile_id}: {e}")
-        return fallback_state
+        return {**fallback_state, "error": f"Spotify parse error: {e}"}
 
 
 async def toggle_spotify_playback(profile_id: str = "default") -> Dict[str, Any]:
