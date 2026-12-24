@@ -54,19 +54,21 @@ static DynamicJsonDocument* s_cachedGcpDoc = nullptr;
 static void render_current_project();
 
 /**
- * 1-bit monochrome texture generator for up to 5 stacked service slots:
+ * 1-bit monochrome texture generator for up to 5 stacked service slots.
+ * All halftone patterns avoid 1x1 pixel alternation so they stay DC-balanced
+ * across ST7305 dot/line/column polarity inversion (zero inversion flicker):
  *   0 (Top 1): Solid Black (100% density)
- *   1 (Top 2): 50% Checkerboard (Medium-Dark)
- *   2 (Top 3): 45-deg Diagonal Stripes (33% density)
- *   3 (Top 4): 25% Fine Stipple Dots (Light Grey)
+ *   1 (Top 2): 2x2 Checkerboard (50% density, Medium-Dark Grey)
+ *   2 (Top 3): 45-deg Diagonal Stripes (33% density, odd-period balanced)
+ *   3 (Top 4): Staggered 2x2 Stipple Dots (25% density, Light Grey)
  *   4 (Other): Hollow White with crisp 1px black border (0% interior)
  */
 static inline bool pattern_is_black(int patternIdx, int x, int y) {
     switch (patternIdx) {
         case 0: return true;
-        case 1: return ((x + y) & 1) == 0;
+        case 1: return (((x >> 1) + (y >> 1)) & 1) == 0;
         case 2: return ((x + y) % 3) == 0;
-        case 3: return ((x & 1) == 0) && ((y & 1) == 0);
+        case 3: return ((y & 3) < 2) && (((x + ((y & 4) ? 2 : 0)) & 3) < 2);
         default: return false;
     }
 }

@@ -139,9 +139,13 @@ void ST7305Display::drawPixel(int16_t x, int16_t y, bool is_black) {
 void ST7305Display::flush() {
     if (!m_buffer) return;
 
-    // Ensure display registers are awake and ready for write
-    writeCommand(0x38); // High Power Mode
-    writeCommand(0x29); // Display On
+    // Restore High Power Mode only if transitioning out of Low Power mode
+    // (avoids re-issuing 0x38/0x29 on every 1Hz clock tick)
+    if (m_inLowPower) {
+        writeCommand(0x38); // High Power Mode
+        writeCommand(0x29); // Display On
+        m_inLowPower = false;
+    }
 
     // Set column address window (0x12 to 0x2A for 400px width)
     writeCommand(0x2A);
@@ -348,15 +352,20 @@ void ST7305Display::sleep() {
 void ST7305Display::wake() {
     writeCommand(0x11); // Sleep Out
     delay(120);         // Wait for registers to power up
+    writeCommand(0x38); // High Power Mode
+    writeCommand(0x29); // Display On
+    m_inLowPower = false;
     Serial.println("☀️ ST7305 display woke up from sleep.");
 }
 
 void ST7305Display::setLowPowerMode(bool enable) {
     if (enable) {
         writeCommand(0x39); // Low Power mode on
+        m_inLowPower = true;
         Serial.println("🔋 ST7305 running in Low Power voltage mode.");
     } else {
         writeCommand(0x38); // High Power mode on
+        m_inLowPower = false;
         Serial.println("⚡ ST7305 running in High Power voltage mode.");
     }
 }

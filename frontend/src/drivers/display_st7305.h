@@ -69,6 +69,7 @@ private:
     uint16_t* m_pixel_index_lut = nullptr;
     uint8_t* m_pixel_bit_lut = nullptr;
     bool m_use_lut = false;
+    bool m_inLowPower = false;
 
     // Helper functions for SPI transactions
     void writeCommand(uint8_t cmd);
